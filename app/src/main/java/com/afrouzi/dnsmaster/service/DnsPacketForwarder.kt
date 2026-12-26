@@ -1,29 +1,33 @@
 package com.afrouzi.dnsmaster.service
 
-import android.net.VpnService
 import android.util.Log
 import com.afrouzi.dnsmaster.core.network.DohResolver
 import com.afrouzi.dnsmaster.core.network.LocalDnsCache
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
-import java.net.SocketTimeoutException
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Forwards DNS queries read from [tun] to [upstreams], in order of preference.
+ *
+ * A query that a server does not answer within [failoverMs] is also sent to the next server.
+ */
 class DnsPacketForwarder(
-    private val vpnService: VpnService,
-    private val vpnInput: FileInputStream,
-    private val vpnOutput: FileOutputStream,
-    private val primaryDnsIp: String,
-    private val secondaryDnsIp: String = "",
+    private val tun: TunDevice,
+    private val upstreams: List<InetSocketAddress>,
+    private val protectSocket: (DatagramSocket) -> Boolean,
     private val dohUrl: String? = null,
     private val isDohEnabled: Boolean = false,
     private val isLocalCacheEnabled: Boolean = true,
+    private val failoverMs: Long = 1200,
     private val onCacheHit: (() -> Unit)? = null
 ) : Runnable {
 
@@ -31,118 +35,135 @@ class DnsPacketForwarder(
         private const val TAG = "DnsPacketForwarder"
         private const val BUFFER_SIZE = 4096
         private const val UDP_PROTOCOL = 17
+        private const val MAX_PENDING = 2048
+        private const val PREFERENCE_MS = 30_000L
     }
 
     private val isRunning = AtomicBoolean(true)
-    private var upstreamSocket: DatagramSocket? = null
-    private val pendingQueries = ConcurrentHashMap<Int, ClientSession>()
+    private val random = SecureRandom()
+
+    /** In-flight queries by the random ID we use upstream (client IDs may collide). */
+    private val pendingQueries = ConcurrentHashMap<Int, PendingQuery>()
     private val dnsCache = LocalDnsCache(500)
     private val dohExecutor = Executors.newFixedThreadPool(4)
+    private val timer = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
 
-    private val primaryAddress: InetAddress? by lazy {
-        try {
-            InetAddress.getByName(primaryDnsIp.trim())
-        } catch (e: Exception) {
-            Log.e(TAG, "Invalid primary DNS: $primaryDnsIp", e)
-            null
-        }
-    }
+    @Volatile private var upstreamSocket: DatagramSocket? = null
 
-    private val secondaryAddress: InetAddress? by lazy {
-        if (secondaryDnsIp.isNotBlank()) {
-            try {
-                InetAddress.getByName(secondaryDnsIp.trim())
-            } catch (e: Exception) {
-                Log.e(TAG, "Invalid secondary DNS: $secondaryDnsIp", e)
-                null
-            }
-        } else null
-    }
+    /** Server that answered after others failed; tried first until [preferredUntil]. */
+    @Volatile private var preferredServer = 0
+    @Volatile private var preferredUntil = Long.MIN_VALUE
 
-    private data class ClientSession(
+    private class ClientSession(
         val clientIp: ByteArray,
         val clientPort: Int,
         val serverIp: ByteArray,
-        val serverPort: Int,
-        val timestamp: Long = System.currentTimeMillis()
+        val serverPort: Int
     )
 
+    private class PendingQuery(
+        val session: ClientSession,
+        val clientId: Int,
+        val upstreamId: Int,
+        val payload: ByteArray,
+        val questionKey: String?,
+        val order: List<Int>
+    ) {
+        /** Number of entries of [order] already tried. */
+        @Volatile var tried = 0
+    }
+
+    /** Asks the forwarder to stop; the thread executing [run] then releases the TUN device. */
     fun stop() {
         Log.i(TAG, "Stopping DnsPacketForwarder")
         isRunning.set(false)
-        try {
-            upstreamSocket?.close()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error closing upstream socket", e)
-        }
-        try {
-            dohExecutor.shutdownNow()
-        } catch (ignored: Exception) {}
+        tun.shutdown()
+        upstreamSocket?.close()
+        dohExecutor.shutdownNow()
+        timer.shutdownNow()
     }
 
     override fun run() {
-        Log.i(TAG, "DnsPacketForwarder started. Primary: $primaryDnsIp, Secondary: $secondaryDnsIp, DoH: $isDohEnabled ($dohUrl), Cache: $isLocalCacheEnabled")
+        Log.i(TAG, "DnsPacketForwarder started. Upstreams: $upstreams, DoH: $isDohEnabled ($dohUrl), Cache: $isLocalCacheEnabled")
 
         try {
             val socket = DatagramSocket()
-            if (!vpnService.protect(socket)) {
+            upstreamSocket = socket
+            if (!protectSocket(socket)) {
                 Log.e(TAG, "Failed to protect DatagramSocket")
             }
-            socket.soTimeout = 3000
-            upstreamSocket = socket
-
-            val receiverThread = Thread({
-                val recvBuffer = ByteArray(BUFFER_SIZE)
-                while (isRunning.get()) {
-                    try {
-                        val packet = DatagramPacket(recvBuffer, recvBuffer.size)
-                        socket.receive(packet)
-                        if (packet.length < 12) continue
-
-                        val id = ((recvBuffer[0].toInt() and 0xFF) shl 8) or (recvBuffer[1].toInt() and 0xFF)
-                        val session = pendingQueries.remove(id) ?: continue
-
-                        val dnsPayload = recvBuffer.copyOf(packet.length)
-                        if (isLocalCacheEnabled) {
-                            val qKey = dnsCache.extractQuestionKey(dnsPayload)
-                            if (qKey != null) {
-                                dnsCache.put(qKey, dnsPayload)
-                            }
-                        }
-                        sendTunResponse(session, dnsPayload)
-                    } catch (e: SocketTimeoutException) {
-                        continue
-                    } catch (e: Exception) {
-                        if (!isRunning.get() || socket.isClosed) break
-                        Log.e(TAG, "Receiver thread error", e)
-                    }
-                }
-            }, "DnsReceiverThread")
-            receiverThread.start()
+            Thread({ receiveLoop(socket) }, "DnsReceiverThread").start()
 
             val packetBuffer = ByteArray(BUFFER_SIZE)
             while (isRunning.get()) {
-                val length = try {
-                    vpnInput.read(packetBuffer)
+                val length = tun.read(packetBuffer)
+                if (length < 0) break
+                try {
+                    handleTunPacket(packetBuffer, length, socket)
+                } catch (e: RejectedExecutionException) {
+                    break // stop() was called
                 } catch (e: Exception) {
-                    break
+                    Log.w(TAG, "Dropping malformed packet", e)
                 }
-                if (length <= 0) continue
-
-                handleTunPacket(packetBuffer, length, socket)
             }
-            receiverThread.interrupt()
         } catch (e: Exception) {
             Log.e(TAG, "Forwarder loop fatal error", e)
         } finally {
             Log.i(TAG, "DnsPacketForwarder shutting down")
-            try {
-                upstreamSocket?.close()
-            } catch (e: Exception) {}
-            try {
-                dohExecutor.shutdownNow()
-            } catch (ignored: Exception) {}
+            stop()
+            tun.close()
         }
+    }
+
+    private fun receiveLoop(socket: DatagramSocket) {
+        val recvBuffer = ByteArray(BUFFER_SIZE)
+        while (isRunning.get()) {
+            try {
+                val packet = DatagramPacket(recvBuffer, recvBuffer.size)
+                socket.receive(packet)
+                handleUpstreamResponse(
+                    recvBuffer.copyOf(packet.length),
+                    InetSocketAddress(packet.address, packet.port)
+                )
+            } catch (e: Exception) {
+                if (!isRunning.get() || socket.isClosed) break
+                Log.e(TAG, "Receiver thread error", e)
+            }
+        }
+    }
+
+    private fun handleUpstreamResponse(response: ByteArray, sender: InetSocketAddress) {
+        if (response.size < 12) return
+        val id = readShort(response, 0)
+        val query = pendingQueries[id] ?: return
+
+        // Accept only a reply to this very question, from a server we actually asked.
+        val position = query.order.take(query.tried).indexOfFirst { upstreams[it] == sender }
+        if (position < 0 || !isResponseTo(query, response)) {
+            Log.w(TAG, "Ignoring unexpected DNS response from $sender")
+            return
+        }
+        if (!pendingQueries.remove(id, query)) return
+
+        if (position > 0) {
+            preferredServer = query.order[position]
+            preferredUntil = nowMs() + PREFERENCE_MS
+        }
+
+        writeShort(response, 0, query.clientId)
+        if (isLocalCacheEnabled && query.questionKey != null) {
+            dnsCache.put(query.questionKey, response)
+        }
+        sendTunResponse(query.session, response)
+    }
+
+    private fun isResponseTo(query: PendingQuery, response: ByteArray): Boolean {
+        val isResponse = (response[2].toInt() and 0x80) != 0
+        if (!isResponse) return false
+        val rcode = response[3].toInt() and 0x0F
+        // Servers may omit the question in error replies
+        if (readShort(response, 4) == 0) return rcode != 0
+        return dnsCache.extractQuestionKey(response) == query.questionKey
     }
 
     private fun handleTunPacket(buffer: ByteArray, length: Int, socket: DatagramSocket) {
@@ -155,39 +176,39 @@ class DnsPacketForwarder(
         if (protocol != UDP_PROTOCOL) return
 
         val ipHeaderLength = (buffer[0].toInt() and 0x0F) * 4
-        val destPort = ((buffer[ipHeaderLength + 2].toInt() and 0xFF) shl 8) or (buffer[ipHeaderLength + 3].toInt() and 0xFF)
+        val dnsPayloadOffset = ipHeaderLength + 8
+        if (length < dnsPayloadOffset + 12) return
+
+        val srcPort = readShort(buffer, ipHeaderLength)
+        val destPort = readShort(buffer, ipHeaderLength + 2)
         if (destPort != 53) return
 
-        val srcPort = ((buffer[ipHeaderLength].toInt() and 0xFF) shl 8) or (buffer[ipHeaderLength + 1].toInt() and 0xFF)
-        val srcIp = buffer.copyOfRange(12, 16)
-        val dstIp = buffer.copyOfRange(16, 20)
-        val dnsPayloadOffset = ipHeaderLength + 8
+        val session = ClientSession(
+            clientIp = buffer.copyOfRange(12, 16),
+            clientPort = srcPort,
+            serverIp = buffer.copyOfRange(16, 20),
+            serverPort = destPort
+        )
         val dnsPayload = buffer.copyOfRange(dnsPayloadOffset, length)
-        if (dnsPayload.size < 12) return
-
-        val dnsTransactionId = ((dnsPayload[0].toInt() and 0xFF) shl 8) or (dnsPayload[1].toInt() and 0xFF)
+        val dnsTransactionId = readShort(dnsPayload, 0)
+        val questionKey = dnsCache.extractQuestionKey(dnsPayload)
 
         // 1. Check Local Cache with instant 0ms response
-        val questionKey = if (isLocalCacheEnabled) dnsCache.extractQuestionKey(dnsPayload) else null
-        if (questionKey != null) {
+        if (isLocalCacheEnabled && questionKey != null) {
             val cachedResponse = dnsCache.get(questionKey, dnsTransactionId)
             if (cachedResponse != null) {
-                val session = ClientSession(srcIp, srcPort, dstIp, destPort)
                 sendTunResponse(session, cachedResponse)
                 onCacheHit?.invoke()
                 return
             }
         }
 
-        val session = ClientSession(srcIp, srcPort, dstIp, destPort)
-
         // 2. DoH Mode (RFC 8484)
         if (isDohEnabled && !dohUrl.isNullOrBlank()) {
             dohExecutor.execute {
                 val dohResponse = DohResolver.resolve(dohUrl, dnsPayload)
                 if (dohResponse != null && dohResponse.size >= 12) {
-                    dohResponse[0] = ((dnsTransactionId shr 8) and 0xFF).toByte()
-                    dohResponse[1] = (dnsTransactionId and 0xFF).toByte()
+                    writeShort(dohResponse, 0, dnsTransactionId)
                     if (isLocalCacheEnabled && questionKey != null) {
                         dnsCache.put(questionKey, dohResponse)
                     }
@@ -195,43 +216,72 @@ class DnsPacketForwarder(
                     return@execute
                 }
                 // Fallback to UDP if DoH fails
-                forwardUdp(dnsPayload, dnsTransactionId, session, socket)
+                try {
+                    forwardUdp(dnsPayload, dnsTransactionId, questionKey, session, socket)
+                } catch (ignored: RejectedExecutionException) {
+                    // stop() was called
+                }
             }
             return
         }
 
         // 3. Direct UDP query
-        forwardUdp(dnsPayload, dnsTransactionId, session, socket)
+        forwardUdp(dnsPayload, dnsTransactionId, questionKey, session, socket)
     }
 
     private fun forwardUdp(
         dnsPayload: ByteArray,
-        dnsTransactionId: Int,
+        clientId: Int,
+        questionKey: String?,
         session: ClientSession,
         socket: DatagramSocket
     ) {
-        pendingQueries[dnsTransactionId] = session
+        if (upstreams.isEmpty() || pendingQueries.size >= MAX_PENDING) return
 
-        // Clean queries older than 8 seconds
-        val now = System.currentTimeMillis()
-        pendingQueries.entries.removeIf { now - it.value.timestamp > 8000 }
+        val first = if (nowMs() < preferredUntil) preferredServer else 0
+        val order = listOf(first) + upstreams.indices.filter { it != first }
 
-        val target = primaryAddress
-        if (target != null) {
+        var query: PendingQuery
+        do {
+            val upstreamId = random.nextInt(0x10000)
+            val payload = dnsPayload.copyOf().also { writeShort(it, 0, upstreamId) }
+            query = PendingQuery(session, clientId, upstreamId, payload, questionKey, order)
+        } while (pendingQueries.putIfAbsent(query.upstreamId, query) != null)
+
+        sendToNextServer(query, socket)
+    }
+
+    /** Sends [query] to the next untried server, and schedules the one after it. */
+    private fun sendToNextServer(query: PendingQuery, socket: DatagramSocket) {
+        while (query.tried < query.order.size) {
+            val server = upstreams[query.order[query.tried]]
+            query.tried++
             try {
-                socket.send(DatagramPacket(dnsPayload, dnsPayload.size, target, 53))
+                socket.send(DatagramPacket(query.payload, query.payload.size, server))
+                break
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to forward DNS query to primary, trying secondary", e)
-                val fallback = secondaryAddress
-                if (fallback != null) {
-                    try {
-                        socket.send(DatagramPacket(dnsPayload, dnsPayload.size, fallback, 53))
-                    } catch (e2: Exception) {
-                        Log.e(TAG, "Failed to forward DNS query to secondary", e2)
-                    }
-                }
+                Log.w(TAG, "Failed to send DNS query to $server, trying next server", e)
             }
         }
+
+        // After the last server, keep the query a little longer for late replies.
+        val isLast = query.tried >= query.order.size
+        timer.schedule({
+            if (pendingQueries[query.upstreamId] === query) {
+                if (isLast) pendingQueries.remove(query.upstreamId, query)
+                else sendToNextServer(query, socket)
+            }
+        }, if (isLast) failoverMs * 3 else failoverMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun nowMs() = System.nanoTime() / 1_000_000
+
+    private fun readShort(data: ByteArray, offset: Int): Int =
+        ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+
+    private fun writeShort(data: ByteArray, offset: Int, value: Int) {
+        data[offset] = (value shr 8).toByte()
+        data[offset + 1] = value.toByte()
     }
 
     private fun sendTunResponse(session: ClientSession, dnsPayload: ByteArray) {
@@ -266,14 +316,11 @@ class DnsPacketForwarder(
         packet.position(udpStart + udpHeaderLength)
         packet.put(dnsPayload)
 
-        synchronized(vpnOutput) {
-            try {
-                vpnOutput.write(packet.array(), 0, totalLength)
-                vpnOutput.flush()
-            } catch (e: Exception) {
-                if (isRunning.get()) {
-                    Log.e(TAG, "Error writing DNS response to TUN", e)
-                }
+        try {
+            tun.write(packet.array())
+        } catch (e: Exception) {
+            if (isRunning.get()) {
+                Log.e(TAG, "Error writing DNS response to TUN", e)
             }
         }
     }

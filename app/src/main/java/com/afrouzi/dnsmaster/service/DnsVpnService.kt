@@ -1,12 +1,14 @@
 package com.afrouzi.dnsmaster.service
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
-import android.os.ParcelFileDescriptor
+import android.system.OsConstants
 import android.util.Log
+import com.afrouzi.dnsmaster.core.utils.NetworkUtils
 import com.afrouzi.dnsmaster.data.DefaultDnsServers
 import com.afrouzi.dnsmaster.data.repository.DnsRepository
 import com.afrouzi.dnsmaster.model.DnsItem
@@ -16,8 +18,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.net.InetAddress
+import java.net.InetSocketAddress
 
 class DnsVpnService : VpnService() {
 
@@ -36,22 +40,15 @@ class DnsVpnService : VpnService() {
         const val VIRTUAL_DNS_IP = "192.0.2.53"
     }
 
-    private fun isValidIpv4(ip: String): Boolean {
-        val parts = ip.split(".")
-        if (parts.size != 4) return false
-        return parts.all { part ->
-            part.toIntOrNull()?.let { it in 0..255 } == true
-        }
-    }
-
-    private var vpnInterface: ParcelFileDescriptor? = null
-    private var vpnInput: FileInputStream? = null
-    private var vpnOutput: FileOutputStream? = null
     private var packetForwarder: DnsPacketForwarder? = null
     private var forwarderThread: Thread? = null
     private var autoDisconnectJob: kotlinx.coroutines.Job? = null
     private val serviceScope = CoroutineScope(Dispatchers.IO)
     private lateinit var repository: DnsRepository
+
+    /** Serializes connect/disconnect so that quick toggling cannot interleave them. */
+    private val stateMutex = Mutex()
+    @Volatile private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -60,26 +57,55 @@ class DnsVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
-            ACTION_START -> {
-                val dnsId = intent.getStringExtra(EXTRA_DNS_ID)
-                serviceScope.launch { startVpn(dnsId) }
-            }
             ACTION_STOP -> {
-                serviceScope.launch { stopVpn() }
+                serviceScope.launch { stateMutex.withLock { stopVpn(startId) } }
             }
             ACTION_UPDATE -> {
                 val dnsId = intent.getStringExtra(EXTRA_DNS_ID)
                 serviceScope.launch {
-                    if (DnsRepository.connectionState.value == VpnConnectionState.CONNECTED) {
-                        startVpn(dnsId)
+                    stateMutex.withLock {
+                        if (DnsRepository.connectionState.value == VpnConnectionState.CONNECTED) {
+                            startVpn(dnsId)
+                        } else {
+                            stopSelf(startId)
+                        }
                     }
                 }
+            }
+            // ACTION_START, but also a null intent (restarted by the system after being killed)
+            // and VpnService.SERVICE_INTERFACE (always-on VPN): connect to the selected server.
+            else -> {
+                val dnsId = intent?.getStringExtra(EXTRA_DNS_ID)
+                // Must happen promptly after startForegroundService(), so before any async work
+                val isPersian = DnsRepository.currentLanguage.value == "fa"
+                showForeground(
+                    NotificationHelper.buildVpnNotification(this, null, isPersian, isConnected = false)
+                )
+                serviceScope.launch { stateMutex.withLock { startVpn(dnsId) } }
             }
         }
         return START_STICKY
     }
 
+    private fun showForeground(notification: Notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NotificationHelper.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not enter foreground state", e)
+        }
+    }
+
+    /** Must be called with [stateMutex] held. */
     private suspend fun startVpn(specificDnsId: String?) {
         try {
             DnsRepository.connectionState.value = VpnConnectionState.CONNECTING
@@ -95,25 +121,9 @@ class DnsVpnService : VpnService() {
             val autoDisconnectMinutes = repository.autoDisconnectMinutesFlow.first()
 
             val isPersian = repository.languageFlow.first() == "fa"
-            val notification = NotificationHelper.buildVpnNotification(this, dnsItem, isPersian)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    try {
-                        startForeground(
-                            NotificationHelper.NOTIFICATION_ID,
-                            notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-                        )
-                    } catch (e: Exception) {
-                        startForeground(NotificationHelper.NOTIFICATION_ID, notification)
-                    }
-                } else {
-                    startForeground(NotificationHelper.NOTIFICATION_ID, notification)
-                }
-            } else {
-                startForeground(NotificationHelper.NOTIFICATION_ID, notification)
-            }
+            showForeground(
+                NotificationHelper.buildVpnNotification(this, dnsItem, isPersian, isConnected = false)
+            )
 
             cleanupForwarder()
 
@@ -123,6 +133,8 @@ class DnsVpnService : VpnService() {
                 .addAddress(TUN_INTERFACE_IP, 32)
                 .addDnsServer(VIRTUAL_DNS_IP)
                 .addRoute(VIRTUAL_DNS_IP, 32)
+                // Without an IPv6 address, Android would block all IPv6 traffic of the apps
+                .allowFamily(OsConstants.AF_INET6)
 
             // Apply Split Tunneling configurations
             when (splitMode) {
@@ -139,14 +151,20 @@ class DnsVpnService : VpnService() {
                     }
                 }
                 com.afrouzi.dnsmaster.model.SplitTunnelMode.ONLY_SELECTED -> {
+                    var allowedCount = 0
                     for (pkg in splitPackages) {
                         if (pkg != packageName) {
                             try {
                                 builder.addAllowedApplication(pkg)
+                                allowedCount++
                             } catch (e: Exception) {
                                 Log.w(TAG, "Could not allow package $pkg", e)
                             }
                         }
+                    }
+                    // An empty allow-list means "all apps", including our own DoH requests
+                    if (allowedCount == 0) {
+                        try { builder.addDisallowedApplication(packageName) } catch (e: Exception) {}
                     }
                 }
                 com.afrouzi.dnsmaster.model.SplitTunnelMode.ALL_APPS -> {
@@ -160,26 +178,23 @@ class DnsVpnService : VpnService() {
                 builder.setUnderlyingNetworks(null)
             }
 
-            vpnInterface = builder.establish()
-
-            val pfd = vpnInterface
+            val pfd = builder.establish()
             if (pfd == null) {
                 Log.e(TAG, "Failed to establish VPN interface (null)")
-                stopVpn()
+                stopVpn(lastStartId)
                 return
             }
-
-            val inStream = FileInputStream(pfd.fileDescriptor)
-            val outStream = FileOutputStream(pfd.fileDescriptor)
-            vpnInput = inStream
-            vpnOutput = outStream
+            val tun = try {
+                ParcelTunDevice(pfd)
+            } catch (e: Exception) {
+                pfd.close()
+                throw e
+            }
 
             val forwarder = DnsPacketForwarder(
-                vpnService = this,
-                vpnInput = inStream,
-                vpnOutput = outStream,
-                primaryDnsIp = dnsItem.primaryIp.trim(),
-                secondaryDnsIp = dnsItem.secondaryIp.trim(),
+                tun = tun,
+                upstreams = upstreamsOf(dnsItem),
+                protectSocket = { protect(it) },
                 dohUrl = dnsItem.dohUrl,
                 isDohEnabled = dohEnabled,
                 isLocalCacheEnabled = localCacheEnabled,
@@ -211,7 +226,7 @@ class DnsVpnService : VpnService() {
                     }
                     DnsRepository.autoDisconnectRemainingSeconds.value = null
                     Log.i(TAG, "Auto-disconnect timer expired. Shutting down VPN.")
-                    stopVpn()
+                    stateMutex.withLock { stopVpn(lastStartId) }
                 }
             } else {
                 DnsRepository.autoDisconnectRemainingSeconds.value = null
@@ -236,9 +251,17 @@ class DnsVpnService : VpnService() {
             Log.i(TAG, "DNS VPN started successfully with ${dnsItem.name} (${dnsItem.primaryIp}) [DoH: ${DnsRepository.isDohActive.value}]")
         } catch (e: Exception) {
             Log.e(TAG, "Error starting DNS VPN", e)
-            stopVpn()
+            stopVpn(lastStartId)
         }
     }
+
+    /** Servers in order of preference. IPv6 ones come last and serve IPv6-only networks. */
+    private fun upstreamsOf(dnsItem: DnsItem): List<InetSocketAddress> =
+        listOf(dnsItem.primaryIp, dnsItem.secondaryIp, dnsItem.primaryIpv6, dnsItem.secondaryIpv6)
+            .mapNotNull { it?.trim() }
+            .filter { NetworkUtils.isValidIp(it) }
+            .distinct()
+            .map { InetSocketAddress(InetAddress.getByName(it), 53) }
 
     private fun cleanupForwarder() {
         try {
@@ -248,23 +271,18 @@ class DnsVpnService : VpnService() {
             DnsRepository.isDohActive.value = false
             DnsRepository.cacheHitsCount.value = 0L
 
+            // The forwarder thread closes the VPN interface on its way out
             packetForwarder?.stop()
             packetForwarder = null
-            forwarderThread?.interrupt()
+            forwarderThread?.join(500)
             forwarderThread = null
-
-            try { vpnInput?.close() } catch (e: Exception) {}
-            vpnInput = null
-            try { vpnOutput?.close() } catch (e: Exception) {}
-            vpnOutput = null
-            try { vpnInterface?.close() } catch (e: Exception) {}
-            vpnInterface = null
         } catch (e: Exception) {
             Log.e(TAG, "Error during cleanup", e)
         }
     }
 
-    private fun stopVpn() {
+    /** Must be called with [stateMutex] held. */
+    private fun stopVpn(startId: Int) {
         DnsRepository.connectionState.value = VpnConnectionState.DISCONNECTING
         cleanupForwarder()
 
@@ -288,18 +306,22 @@ class DnsVpnService : VpnService() {
         } catch (e: Exception) {
             Log.e(TAG, "Error cancelling notification", e)
         }
-        stopSelf()
+        // No-op if a newer start request is already queued
+        stopSelf(startId)
     }
 
-
     override fun onRevoke() {
-        stopVpn()
-        super.onRevoke()
+        // Not calling super: it would stop the service before the cleanup below has run
+        serviceScope.launch { stateMutex.withLock { stopVpn(lastStartId) } }
     }
 
     override fun onDestroy() {
-        cleanupForwarder()
         serviceScope.cancel()
+        cleanupForwarder()
+        DnsRepository.connectionState.value = VpnConnectionState.DISCONNECTED
+        DnsRepository.connectedDns.value = null
+        DnsRepository.connectedStartTime.value = 0L
+        DnsQuickTileService.updateTileState(this, false)
         super.onDestroy()
     }
 }

@@ -60,7 +60,7 @@
 
         <receiver
             android:name=".service.receiver.VpnActionReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.afrouzi.dnsmaster.ACTION_DISCONNECT" />
                 <action android:name="com.afrouzi.dnsmaster.ACTION_CONNECT" />

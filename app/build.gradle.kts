@@ -56,6 +56,9 @@ android {
       shaders = false
     }
 
+    // Lets JVM unit tests run code that logs through android.util.Log
+    testOptions.unitTests.isReturnDefaultValues = true
+
     packaging {
       resources {
         excludes += "/META-INF/{AL2.0,LGPL2.1}"

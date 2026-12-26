@@ -88,7 +88,7 @@ object DnsLookupEngine {
         }
     }
 
-    private fun buildDnsQuery(domain: String, queryId: Int): ByteArray {
+    internal fun buildDnsQuery(domain: String, queryId: Int): ByteArray {
         val baos = ByteArrayOutputStream()
         val dos = DataOutputStream(baos)
 
@@ -116,7 +116,7 @@ object DnsLookupEngine {
         return baos.toByteArray()
     }
 
-    private fun parseDnsResponse(
+    internal fun parseDnsResponse(
         domain: String,
         serverIp: String,
         expectedId: Int,
