@@ -186,6 +186,18 @@ fun SplitTunnelScreen(
                 }
             }
 
+            if (currentMode == SplitTunnelMode.ONLY_SELECTED && selectedPackages.isEmpty()) {
+                Text(
+                    text = if (isPersian)
+                        "هنوز برنامه‌ای انتخاب نشده است؛ تا آن زمان DNS روی هیچ برنامه‌ای اعمال نمی‌شود."
+                    else
+                        "No app is selected yet; until then the DNS applies to no app.",
+                    fontSize = 12.sp,
+                    color = AppleOrange,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             if (currentMode != SplitTunnelMode.ALL_APPS) {

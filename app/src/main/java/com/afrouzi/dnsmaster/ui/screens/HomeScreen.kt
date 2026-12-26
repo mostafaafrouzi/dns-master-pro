@@ -129,6 +129,7 @@ fun HomeScreen(
 
     // Advanced Features states
     val isDohActive by DnsRepository.isDohActive.collectAsState()
+    val isDohUnavailable by DnsRepository.isDohUnavailable.collectAsState()
     val cacheHitsCount by DnsRepository.cacheHitsCount.collectAsState()
     val autoDisconnectSeconds by DnsRepository.autoDisconnectRemainingSeconds.collectAsState()
     val hasPromptedBattery by repository.promptedBatteryFlow.collectAsState(initial = false)
@@ -344,6 +345,18 @@ fun HomeScreen(
                             color = if (livePing != null) AppleGreen else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                if (connectionState == VpnConnectionState.CONNECTED && isDohUnavailable) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = if (isPersian)
+                            "این سرور DoH ندارد؛ درخواست‌ها بدون رمز ارسال می‌شوند"
+                        else
+                            "This server has no DoH; queries are sent unencrypted",
+                        color = AppleOrange,
+                        fontSize = 12.sp
+                    )
                 }
 
                 // Advanced Status Badges (DoH, Cache Hits, Timer)

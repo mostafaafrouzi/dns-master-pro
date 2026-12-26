@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.SystemClock
 import android.system.OsConstants
 import android.util.Log
 import com.afrouzi.dnsmaster.core.utils.NetworkUtils
@@ -16,7 +17,16 @@ import com.afrouzi.dnsmaster.model.VpnConnectionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import com.afrouzi.dnsmaster.core.network.DohResolver
+import com.afrouzi.dnsmaster.data.servicetest.HostRecording
+import com.afrouzi.dnsmaster.store.StoreFeatures
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,6 +40,10 @@ class DnsVpnService : VpnService() {
         const val ACTION_START = "com.afrouzi.dnsmaster.ACTION_START"
         const val ACTION_STOP = "com.afrouzi.dnsmaster.ACTION_STOP"
         const val ACTION_UPDATE = "com.afrouzi.dnsmaster.ACTION_UPDATE"
+        /** Connects only one app, and records which hosts it looks up. */
+        const val ACTION_START_RECORDING = "com.afrouzi.dnsmaster.ACTION_START_RECORDING"
+        const val EXTRA_PACKAGE = "com.afrouzi.dnsmaster.EXTRA_PACKAGE"
+        const val EXTRA_APP_NAME = "com.afrouzi.dnsmaster.EXTRA_APP_NAME"
         const val EXTRA_DNS_ID = "com.afrouzi.dnsmaster.EXTRA_DNS_ID"
 
         // RFC 5737 Test-Net address that will not collide with any local LAN/Wi-Fi router
@@ -54,6 +68,41 @@ class DnsVpnService : VpnService() {
         super.onCreate()
         repository = DnsRepository.getInstance(this)
         NotificationHelper.createNotificationChannel(this)
+        watchSettings()
+    }
+
+    /** Applies setting changes to the running connection. */
+    @OptIn(FlowPreview::class)
+    private fun watchSettings() {
+        serviceScope.launch {
+            combine(
+                repository.dohEnabledFlow,
+                repository.dohPlainFallbackFlow,
+                repository.localCacheEnabledFlow,
+                repository.splitTunnelModeFlow,
+                repository.splitTunnelPackagesFlow
+            ) { settings -> settings.toList() }
+                .distinctUntilChanged()
+                .drop(1)
+                .debounce(700)
+                .collect {
+                    stateMutex.withLock {
+                        val current = DnsRepository.connectedDns.value
+                        if (DnsRepository.connectionState.value == VpnConnectionState.CONNECTED && current != null) {
+                            startVpn(current.id, DnsRepository.hostRecording.value)
+                        }
+                    }
+                }
+        }
+        serviceScope.launch {
+            repository.autoDisconnectMinutesFlow.distinctUntilChanged().drop(1).collect { minutes ->
+                stateMutex.withLock {
+                    if (DnsRepository.connectionState.value == VpnConnectionState.CONNECTED) {
+                        startAutoDisconnect(minutes)
+                    }
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,7 +116,7 @@ class DnsVpnService : VpnService() {
                 serviceScope.launch {
                     stateMutex.withLock {
                         if (DnsRepository.connectionState.value == VpnConnectionState.CONNECTED) {
-                            startVpn(dnsId)
+                            startVpn(dnsId, DnsRepository.hostRecording.value)
                         } else {
                             stopSelf(startId)
                         }
@@ -83,7 +132,10 @@ class DnsVpnService : VpnService() {
                 showForeground(
                     NotificationHelper.buildVpnNotification(this, null, isPersian, isConnected = false)
                 )
-                serviceScope.launch { stateMutex.withLock { startVpn(dnsId) } }
+                val recording = intent?.takeIf { it.action == ACTION_START_RECORDING }
+                    ?.getStringExtra(EXTRA_PACKAGE)
+                    ?.let { HostRecording(it, intent.getStringExtra(EXTRA_APP_NAME) ?: it) }
+                serviceScope.launch { stateMutex.withLock { startVpn(dnsId, recording) } }
             }
         }
         return START_STICKY
@@ -106,15 +158,19 @@ class DnsVpnService : VpnService() {
     }
 
     /** Must be called with [stateMutex] held. */
-    private suspend fun startVpn(specificDnsId: String?) {
+    private suspend fun startVpn(specificDnsId: String?, recording: HostRecording? = null) {
         try {
+            val previousDnsId = DnsRepository.connectedDns.value?.id
+            val previousStartTime = DnsRepository.connectedStartTime.value
             DnsRepository.connectionState.value = VpnConnectionState.CONNECTING
 
             val customList = repository.customDnsListFlow.first()
             val dnsId = specificDnsId ?: repository.selectedDnsIdFlow.first()
             val dnsItem = repository.getDnsById(dnsId, customList) ?: DefaultDnsServers.list.first()
 
-            val dohEnabled = repository.dohEnabledFlow.first()
+            val dohRequested = StoreFeatures.DOH && repository.dohEnabledFlow.first()
+            val dohUrl = dnsItem.dohUrl?.takeIf { dohRequested && it.isNotBlank() }
+            val dohPlainFallback = repository.dohPlainFallbackFlow.first()
             val localCacheEnabled = repository.localCacheEnabledFlow.first()
             val splitMode = repository.splitTunnelModeFlow.first()
             val splitPackages = repository.splitTunnelPackagesFlow.first()
@@ -137,7 +193,10 @@ class DnsVpnService : VpnService() {
                 .allowFamily(OsConstants.AF_INET6)
 
             // Apply Split Tunneling configurations
-            when (splitMode) {
+            if (recording != null) {
+                // Throws if the app was uninstalled, which ends in the error handling below
+                builder.addAllowedApplication(recording.packageName)
+            } else when (splitMode) {
                 com.afrouzi.dnsmaster.model.SplitTunnelMode.BYPASS_SELECTED -> {
                     try { builder.addDisallowedApplication(packageName) } catch (e: Exception) {}
                     for (pkg in splitPackages) {
@@ -162,10 +221,9 @@ class DnsVpnService : VpnService() {
                             }
                         }
                     }
-                    // An empty allow-list means "all apps", including our own DoH requests
-                    if (allowedCount == 0) {
-                        try { builder.addDisallowedApplication(packageName) } catch (e: Exception) {}
-                    }
+                    // Android takes an empty allow-list as "all apps". Our own sockets are protected,
+                    // so allowing only ourselves affects nothing.
+                    if (allowedCount == 0) builder.addAllowedApplication(packageName)
                 }
                 com.afrouzi.dnsmaster.model.SplitTunnelMode.ALL_APPS -> {
                     try { builder.addDisallowedApplication(packageName) } catch (e: Exception) {}
@@ -195,42 +253,37 @@ class DnsVpnService : VpnService() {
                 tun = tun,
                 upstreams = upstreamsOf(dnsItem),
                 protectSocket = { protect(it) },
-                dohUrl = dnsItem.dohUrl,
-                isDohEnabled = dohEnabled,
+                protectTcpSocket = { protect(it) },
+                encryptedResolver = dohUrl?.let { url ->
+                    val bootstrap = listOf(dnsItem.primaryIp, dnsItem.secondaryIp).filter { it.isNotBlank() }
+                    ({ query: ByteArray -> DohResolver.resolve(url, bootstrap, query) })
+                },
+                allowPlainFallback = dohPlainFallback,
                 isLocalCacheEnabled = localCacheEnabled,
                 onCacheHit = {
-                    DnsRepository.cacheHitsCount.value++
+                    DnsRepository.cacheHitsCount.update { it + 1 }
+                },
+                onQuery = if (recording == null) null else { host ->
+                    DnsRepository.hostRecording.update { it?.plus(host) }
                 }
             )
             packetForwarder = forwarder
 
+            DnsRepository.hostRecording.value = recording
             val thread = Thread(forwarder, "DnsForwarderThread")
             forwarderThread = thread
             thread.start()
 
-            val startTime = System.currentTimeMillis()
+            // Re-applying settings to the same server does not restart the clock
+            val startTime = previousStartTime.takeIf { it > 0 && previousDnsId == dnsItem.id }
+                ?: System.currentTimeMillis()
             DnsRepository.connectionState.value = VpnConnectionState.CONNECTED
             DnsRepository.connectedDns.value = dnsItem
             DnsRepository.connectedStartTime.value = startTime
-            DnsRepository.isDohActive.value = dohEnabled && !dnsItem.dohUrl.isNullOrBlank()
+            DnsRepository.isDohActive.value = dohUrl != null
+            DnsRepository.isDohUnavailable.value = dohRequested && dohUrl == null
 
-            // Setup Auto Disconnect Timer if configured
-            autoDisconnectJob?.cancel()
-            if (autoDisconnectMinutes > 0) {
-                autoDisconnectJob = serviceScope.launch {
-                    var remaining = autoDisconnectMinutes * 60L
-                    while (remaining > 0) {
-                        DnsRepository.autoDisconnectRemainingSeconds.value = remaining
-                        kotlinx.coroutines.delay(1000)
-                        remaining--
-                    }
-                    DnsRepository.autoDisconnectRemainingSeconds.value = null
-                    Log.i(TAG, "Auto-disconnect timer expired. Shutting down VPN.")
-                    stateMutex.withLock { stopVpn(lastStartId) }
-                }
-            } else {
-                DnsRepository.autoDisconnectRemainingSeconds.value = null
-            }
+            startAutoDisconnect(autoDisconnectMinutes)
 
             // Update notification to Connected state with live Chronometer (v2rayNG style)
             try {
@@ -252,6 +305,24 @@ class DnsVpnService : VpnService() {
         } catch (e: Exception) {
             Log.e(TAG, "Error starting DNS VPN", e)
             stopVpn(lastStartId)
+        }
+    }
+
+    private fun startAutoDisconnect(minutes: Int) {
+        autoDisconnectJob?.cancel()
+        DnsRepository.autoDisconnectRemainingSeconds.value = null
+        if (minutes <= 0) return
+
+        val end = SystemClock.elapsedRealtime() + minutes * 60_000L
+        autoDisconnectJob = serviceScope.launch {
+            while (true) {
+                val remaining = (end - SystemClock.elapsedRealtime()) / 1000
+                if (remaining <= 0) break
+                DnsRepository.autoDisconnectRemainingSeconds.value = remaining
+                kotlinx.coroutines.delay(1000)
+            }
+            Log.i(TAG, "Auto-disconnect timer expired. Shutting down VPN.")
+            stateMutex.withLock { stopVpn(lastStartId) }
         }
     }
 
@@ -290,7 +361,8 @@ class DnsVpnService : VpnService() {
         DnsRepository.connectedDns.value = null
         DnsRepository.connectedStartTime.value = 0L
         DnsRepository.autoDisconnectRemainingSeconds.value = null
-        DnsRepository.isDohActive.value = false
+        DnsRepository.isDohUnavailable.value = false
+        DnsRepository.hostRecording.value = null
 
         DnsQuickTileService.updateTileState(this, false)
 
@@ -321,6 +393,7 @@ class DnsVpnService : VpnService() {
         DnsRepository.connectionState.value = VpnConnectionState.DISCONNECTED
         DnsRepository.connectedDns.value = null
         DnsRepository.connectedStartTime.value = 0L
+        DnsRepository.hostRecording.value = null
         DnsQuickTileService.updateTileState(this, false)
         super.onDestroy()
     }

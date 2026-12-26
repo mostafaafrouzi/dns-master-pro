@@ -1,6 +1,7 @@
 package com.afrouzi.dnsmaster.ui.main
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -38,14 +40,21 @@ fun MainAppShell() {
     val context = LocalContext.current
     val repository = remember { DnsRepository.getInstance(context) }
 
-    val language by repository.languageFlow.collectAsState(initial = DnsRepository.currentLanguage.value)
+    val language by repository.languageFlow.collectAsState(initial = remember { DnsRepository.currentLanguage.value })
     val themePreference by repository.themeFlow.collectAsState(initial = "dark")
 
     val isPersian = language == "fa"
     val layoutDirection = if (isPersian) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
 
+    BackHandler(enabled = currentTab != AppTab.HOME) {
+        currentTab = when (currentTab) {
+            AppTab.CUSTOM_DNS -> AppTab.SERVERS
+            AppTab.SPLIT_TUNNEL -> AppTab.SETTINGS
+            else -> AppTab.HOME
+        }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         DnsMasterTheme(themePreference = themePreference, isPersian = isPersian) {

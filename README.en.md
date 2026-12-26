@@ -97,9 +97,9 @@ Most DNS changing applications on Google Play are cluttered with **intrusive ful
 | :--- | :--- |
 | Application ID | `com.afrouzi.dnsmaster` |
 | minSdk / targetSdk / compileSdk | 24 / 36 / 36 |
-| Kotlin / Compose Compiler | 2.0.21 |
-| Version | 1.0.0 |
-| Version Code | 1 |
+| Kotlin / Compose Compiler | 2.3.20 |
+| Version | 1.3.0 |
+| Version Code | 6 |
 
 </div>
 
@@ -111,13 +111,13 @@ git clone https://github.com/mostafaafrouzi/dns-master-pro.git
 cd dns-master-pro
 
 # Build debug APK
-./gradlew assembleDebug
+./gradlew assembleStandardDebug
 
 # Build release APK
-./gradlew assembleRelease
+./gradlew assembleStandardRelease
 
 # Install on connected device or emulator
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/standard/release/app-standard-release.apk
 ```
 
 ---

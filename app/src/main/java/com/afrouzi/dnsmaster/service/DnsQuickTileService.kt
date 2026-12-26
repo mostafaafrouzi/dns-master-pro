@@ -1,5 +1,6 @@
 package com.afrouzi.dnsmaster.service
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -65,6 +66,7 @@ class DnsQuickTileService : TileService() {
         listeningJob = null
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated") // only below API 34
     override fun onClick() {
         super.onClick()
         val isConnected = DnsRepository.connectionState.value == VpnConnectionState.CONNECTED

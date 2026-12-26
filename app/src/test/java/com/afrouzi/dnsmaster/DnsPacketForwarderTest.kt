@@ -144,6 +144,70 @@ class DnsPacketForwarderTest {
         assertTrue(tun.closed)
     }
 
+    @Test
+    fun truncatedAnswerIsFetchedAgainOverTcp() {
+        val server = server()
+        java.net.ServerSocket(server.address.port, 5, server.address.address).use { tcp ->
+            start(server)
+            tun.incoming.add(clientPacket(1111, 7, "a.com"))
+            val query = server.receive()!!
+            server.answer(query, responseTo(query.bytes()).also { it[2] = 0x83.toByte() })
+
+            tcp.soTimeout = 2000
+            tcp.accept().use { client ->
+                val input = java.io.DataInputStream(client.getInputStream())
+                val request = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
+                val full = responseTo(request) + ByteArray(1800)
+                client.getOutputStream().write(ByteBuffer.allocate(2 + full.size).putShort(full.size.toShort()).put(full).array())
+            }
+            val reply = reply()!!
+            assertEquals(7, reply.short(28))
+            assertTrue("Complete answer", reply.size > 1800 && reply[30].toInt() and 0x02 == 0)
+        }
+    }
+
+    @Test
+    fun encryptedFailureIsNotSentInPlainTextUnlessAllowed() {
+        for (allowed in listOf(false, true)) {
+            val server = server()
+            val device = FakeTun()
+            val forwarder = DnsPacketForwarder(
+                tun = device, upstreams = listOf(server.address), protectSocket = { true },
+                encryptedResolver = { null }, allowPlainFallback = allowed
+            )
+            Thread(forwarder).start()
+            device.incoming.add(clientPacket(1111, 7, "a.com"))
+            val query = server.receive(if (allowed) 2000 else 200)
+            assertEquals(allowed, query != null)
+            if (!allowed) {
+                val reply = device.outgoing.poll(2, TimeUnit.SECONDS)!!
+                assertEquals("SERVFAIL", 2, reply[31].toInt() and 0x0F)
+            }
+            forwarder.stop()
+        }
+    }
+
+    @Test
+    fun tcpConnectionsAreRefusedAtOnce() {
+        start(server())
+        tun.incoming.add(ByteBuffer.allocate(40)
+            .put(0x45).put(0).putShort(40).putInt(0).put(64).put(6).putShort(0)
+            .put(byteArrayOf(10, 0, 0, 2)).put(byteArrayOf(10, 0, 0, 1))
+            .putShort(5555).putShort(853).putInt(1000).putInt(0)
+            .put(0x50).put(0x02).putShort(100).putInt(0).array())
+        val reset = reply()!!
+        assertEquals(853, reset.short(20))
+        assertEquals(5555, reset.short(22))
+        assertEquals("Acknowledges the SYN", 1001, ByteBuffer.wrap(reset).getInt(28))
+        assertEquals("RST and ACK", 0x14, reset[33].toInt())
+        val pseudo = reset.copyOfRange(12, 20) + byteArrayOf(0, 6, 0, 20) + reset.copyOfRange(20, 40)
+        for (block in listOf(reset.copyOf(20), pseudo)) {
+            var sum = (block.indices step 2).sumOf { block.short(it) }
+            while (sum shr 16 != 0) sum = (sum and 0xFFFF) + (sum shr 16)
+            assertEquals("Checksum", 0xFFFF, sum)
+        }
+    }
+
     private companion object {
         fun DatagramPacket.bytes(): ByteArray = data.copyOf(length)
 

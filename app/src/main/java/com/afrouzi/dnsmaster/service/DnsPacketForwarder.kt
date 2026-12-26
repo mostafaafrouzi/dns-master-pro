@@ -1,11 +1,12 @@
 package com.afrouzi.dnsmaster.service
 
 import android.util.Log
-import com.afrouzi.dnsmaster.core.network.DohResolver
 import com.afrouzi.dnsmaster.core.network.LocalDnsCache
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.Socket
+import java.io.DataInputStream
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -24,18 +25,26 @@ class DnsPacketForwarder(
     private val tun: TunDevice,
     private val upstreams: List<InetSocketAddress>,
     private val protectSocket: (DatagramSocket) -> Boolean,
-    private val dohUrl: String? = null,
-    private val isDohEnabled: Boolean = false,
+    private val protectTcpSocket: (Socket) -> Boolean = { true },
+    /** Resolves a query over an encrypted channel; null if queries should be sent in plain text. */
+    private val encryptedResolver: ((ByteArray) -> ByteArray?)? = null,
+    /** Whether a query may be sent in plain text after [encryptedResolver] failed. */
+    private val allowPlainFallback: Boolean = false,
     private val isLocalCacheEnabled: Boolean = true,
     private val failoverMs: Long = 1200,
-    private val onCacheHit: (() -> Unit)? = null
+    private val onCacheHit: (() -> Unit)? = null,
+    /** Called with the host name of every query. */
+    private val onQuery: ((String) -> Unit)? = null
 ) : Runnable {
 
     companion object {
         private const val TAG = "DnsPacketForwarder"
         private const val BUFFER_SIZE = 4096
+        private const val TCP_PROTOCOL = 6
         private const val UDP_PROTOCOL = 17
+        private const val TCP_TIMEOUT_MS = 3000
         private const val MAX_PENDING = 2048
+        private const val MAX_UDP_PAYLOAD = 65535 - 28
         private const val PREFERENCE_MS = 30_000L
     }
 
@@ -45,7 +54,8 @@ class DnsPacketForwarder(
     /** In-flight queries by the random ID we use upstream (client IDs may collide). */
     private val pendingQueries = ConcurrentHashMap<Int, PendingQuery>()
     private val dnsCache = LocalDnsCache(500)
-    private val dohExecutor = Executors.newFixedThreadPool(4)
+    /** For blocking lookups: encrypted DNS and DNS over TCP. */
+    private val blockingExecutor = Executors.newFixedThreadPool(16)
     private val timer = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
 
     @Volatile private var upstreamSocket: DatagramSocket? = null
@@ -79,12 +89,12 @@ class DnsPacketForwarder(
         isRunning.set(false)
         tun.shutdown()
         upstreamSocket?.close()
-        dohExecutor.shutdownNow()
+        blockingExecutor.shutdownNow()
         timer.shutdownNow()
     }
 
     override fun run() {
-        Log.i(TAG, "DnsPacketForwarder started. Upstreams: $upstreams, DoH: $isDohEnabled ($dohUrl), Cache: $isLocalCacheEnabled")
+        Log.i(TAG, "DnsPacketForwarder started. Upstreams: $upstreams, encrypted: ${encryptedResolver != null}, Cache: $isLocalCacheEnabled")
 
         try {
             val socket = DatagramSocket()
@@ -150,11 +160,45 @@ class DnsPacketForwarder(
             preferredUntil = nowMs() + PREFERENCE_MS
         }
 
+        val truncated = (response[2].toInt() and 0x02) != 0
+        if (truncated) {
+            // The client could only retry over TCP, which the tunnel does not carry: do it here
+            blockingExecutor.execute { deliver(query, queryOverTcp(query, sender) ?: response) }
+        } else {
+            deliver(query, response)
+        }
+    }
+
+    private fun deliver(query: PendingQuery, response: ByteArray) {
         writeShort(response, 0, query.clientId)
         if (isLocalCacheEnabled && query.questionKey != null) {
             dnsCache.put(query.questionKey, response)
         }
         sendTunResponse(query.session, response)
+    }
+
+    private fun queryOverTcp(query: PendingQuery, server: InetSocketAddress): ByteArray? {
+        return try {
+            Socket().use { socket ->
+                protectTcpSocket(socket)
+                socket.soTimeout = TCP_TIMEOUT_MS
+                socket.connect(server, TCP_TIMEOUT_MS)
+                val request = ByteArray(2 + query.payload.size)
+                writeShort(request, 0, query.payload.size)
+                query.payload.copyInto(request, 2)
+                socket.getOutputStream().write(request)
+
+                val input = DataInputStream(socket.getInputStream())
+                val response = ByteArray(input.readUnsignedShort())
+                input.readFully(response)
+                response.takeIf {
+                    it.size in 12..MAX_UDP_PAYLOAD && readShort(it, 0) == query.upstreamId && isResponseTo(query, it)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "DNS over TCP to $server failed: ${e.message}")
+            null
+        }
     }
 
     private fun isResponseTo(query: PendingQuery, response: ByteArray): Boolean {
@@ -173,6 +217,11 @@ class DnsPacketForwarder(
         if (version != 4) return
 
         val protocol = buffer[9].toInt() and 0xFF
+        if (protocol == TCP_PROTOCOL) {
+            // Fail fast (e.g. DNS over TLS probes) instead of letting the client time out
+            buildTcpReset(buffer, length)?.let { tun.write(it) }
+            return
+        }
         if (protocol != UDP_PROTOCOL) return
 
         val ipHeaderLength = (buffer[0].toInt() and 0x0F) * 4
@@ -192,6 +241,7 @@ class DnsPacketForwarder(
         val dnsPayload = buffer.copyOfRange(dnsPayloadOffset, length)
         val dnsTransactionId = readShort(dnsPayload, 0)
         val questionKey = dnsCache.extractQuestionKey(dnsPayload)
+        if (questionKey != null) onQuery?.invoke(questionKey.substringBeforeLast('_'))
 
         // 1. Check Local Cache with instant 0ms response
         if (isLocalCacheEnabled && questionKey != null) {
@@ -203,23 +253,24 @@ class DnsPacketForwarder(
             }
         }
 
-        // 2. DoH Mode (RFC 8484)
-        if (isDohEnabled && !dohUrl.isNullOrBlank()) {
-            dohExecutor.execute {
-                val dohResponse = DohResolver.resolve(dohUrl, dnsPayload)
-                if (dohResponse != null && dohResponse.size >= 12) {
-                    writeShort(dohResponse, 0, dnsTransactionId)
+        // 2. Encrypted DNS
+        if (encryptedResolver != null) {
+            blockingExecutor.execute {
+                val response = encryptedResolver.invoke(dnsPayload)
+                if (response != null) {
+                    writeShort(response, 0, dnsTransactionId)
                     if (isLocalCacheEnabled && questionKey != null) {
-                        dnsCache.put(questionKey, dohResponse)
+                        dnsCache.put(questionKey, response)
                     }
-                    sendTunResponse(session, dohResponse)
-                    return@execute
-                }
-                // Fallback to UDP if DoH fails
-                try {
-                    forwardUdp(dnsPayload, dnsTransactionId, questionKey, session, socket)
-                } catch (ignored: RejectedExecutionException) {
-                    // stop() was called
+                    sendTunResponse(session, response)
+                } else if (allowPlainFallback) {
+                    try {
+                        forwardUdp(dnsPayload, dnsTransactionId, questionKey, session, socket)
+                    } catch (ignored: RejectedExecutionException) {
+                        // stop() was called
+                    }
+                } else {
+                    sendTunResponse(session, serverFailure(dnsPayload))
                 }
             }
             return
@@ -323,6 +374,44 @@ class DnsPacketForwarder(
                 Log.e(TAG, "Error writing DNS response to TUN", e)
             }
         }
+    }
+
+    /** The query itself, turned into a SERVFAIL response. */
+    private fun serverFailure(query: ByteArray): ByteArray = query.copyOf().also {
+        it[2] = (it[2].toInt() or 0x80).toByte()
+        it[3] = 0x82.toByte() // recursion available, SERVFAIL
+    }
+
+    /** RST for a TCP segment that a client sent into the tunnel; null if none is due. */
+    private fun buildTcpReset(segment: ByteArray, length: Int): ByteArray? {
+        val ipHeader = (segment[0].toInt() and 0x0F) * 4
+        if (length < ipHeader + 20) return null
+        val flags = segment[ipHeader + 13].toInt()
+        if (flags and 0x04 != 0) return null // never answer a RST
+
+        val input = ByteBuffer.wrap(segment)
+        val dataOffset = ((segment[ipHeader + 12].toInt() shr 4) and 0x0F) * 4
+        val synOrFin = (if (flags and 0x02 != 0) 1 else 0) + (if (flags and 0x01 != 0) 1 else 0)
+        val consumed = length - ipHeader - dataOffset + synOrFin
+        val hasAck = flags and 0x10 != 0
+
+        val reset = ByteBuffer.allocate(40)
+            .put(0x45).put(0).putShort(40).putShort(0).putShort(0x4000)
+            .put(64).put(TCP_PROTOCOL.toByte()).putShort(0)
+            .put(segment, 16, 4).put(segment, 12, 4)
+            .put(segment, ipHeader + 2, 2).put(segment, ipHeader, 2)
+            .putInt(if (hasAck) input.getInt(ipHeader + 8) else 0)
+            .putInt(if (hasAck) 0 else input.getInt(ipHeader + 4) + consumed)
+            .put(0x50).put(if (hasAck) 0x04 else 0x14).putShort(0)
+            .putShort(0).putShort(0)
+        val bytes = reset.array()
+        writeShort(bytes, 10, computeIpChecksum(bytes, 0, 20))
+
+        val pseudo = ByteBuffer.allocate(32)
+            .put(bytes, 12, 8).put(0).put(TCP_PROTOCOL.toByte()).putShort(20)
+            .put(bytes, 20, 20).array()
+        writeShort(bytes, 36, computeIpChecksum(pseudo, 0, pseudo.size))
+        return bytes
     }
 
     private fun computeIpChecksum(data: ByteArray, offset: Int, length: Int): Int {

@@ -40,10 +40,7 @@ object DnsLeakTester {
             }
             val dohActive = DnsRepository.isDohActive.value
 
-            val intercepted = async {
-                val probe = DnsLookupEngine.resolve("google.com", UNREACHABLE_SERVER, 2000)
-                probe.rCode != "TIMEOUT" && probe.rCode != "ERROR"
-            }
+            val intercepted = async { isPort53Intercepted() }
             val lookup = if (dohActive) lookupOverHttps(connectedDns) else lookupOverUdp(connectedDns)
 
             evaluate(
@@ -56,6 +53,12 @@ object DnsLeakTester {
             )
         }
 
+    /** Whether something on the network answers DNS queries on behalf of other servers. */
+    suspend fun isPort53Intercepted(): Boolean {
+        val probe = DnsLookupEngine.resolve("google.com", UNREACHABLE_SERVER, 2000)
+        return probe.rCode != "TIMEOUT" && probe.rCode != "ERROR"
+    }
+
     private suspend fun lookupOverUdp(dns: DnsItem): DnsLookupResult? {
         for (ip in listOf(dns.primaryIp, dns.secondaryIp).filter { it.isNotBlank() }) {
             val result = DnsLookupEngine.resolve(WHOAMI_HOST, ip, 3000)
@@ -67,7 +70,8 @@ object DnsLeakTester {
     private fun lookupOverHttps(dns: DnsItem): DnsLookupResult? {
         val url = dns.dohUrl ?: return null
         val start = System.nanoTime()
-        val response = DohResolver.resolve(url, DnsLookupEngine.buildDnsQuery(WHOAMI_HOST, 0)) ?: return null
+        val bootstrap = listOf(dns.primaryIp, dns.secondaryIp).filter { it.isNotBlank() }
+        val response = DohResolver.resolve(url, bootstrap, DnsLookupEngine.buildDnsQuery(WHOAMI_HOST, 0)) ?: return null
         val elapsedMs = (System.nanoTime() - start) / 1_000_000L
         return DnsLookupEngine.parseDnsResponse(WHOAMI_HOST, url, 0, response, elapsedMs)
     }

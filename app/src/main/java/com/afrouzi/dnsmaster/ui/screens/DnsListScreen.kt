@@ -71,7 +71,7 @@ fun DnsListScreen(
             val matchesCategory = when (selectedCategory) {
                 DnsCategory.ALL -> true
                 DnsCategory.CUSTOM -> item.isCustom
-                else -> item.category == selectedCategory.name
+                else -> item.isIn(selectedCategory)
             }
             val matchesSearch = searchQuery.isBlank() ||
                     item.name.contains(searchQuery, ignoreCase = true) ||

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +78,7 @@ fun SpeedTestScreen(
     val allServers = remember(customList) { customList + DefaultDnsServers.list }
 
     // Test Modes: "ping" vs "nslookup"
-    var testMode by remember { mutableStateOf("nslookup") }
+    var testMode by rememberSaveable { mutableStateOf("services") }
 
     // Ping State
     var isPingTesting by remember { mutableStateOf(false) }
@@ -217,7 +218,9 @@ fun SpeedTestScreen(
         if (selectedCategoryFilter == null) {
             pingResults
         } else {
-            pingResults.filter { it.dnsItem.category == selectedCategoryFilter }
+            pingResults.filter { result ->
+                result.dnsItem.category == selectedCategoryFilter || selectedCategoryFilter in result.dnsItem.extraCategories
+            }
         }
     }
 
@@ -232,14 +235,15 @@ fun SpeedTestScreen(
             // Mode Selector: NSLookup vs Ping (scrolls naturally with page)
             item(key = "mode_selector") {
                 IosSegmentedControl(
-                    items = listOf("nslookup", "ping", "leak"),
+                    items = listOf("services", "nslookup", "ping", "leak"),
                     selectedItem = testMode,
                     onItemSelected = { testMode = it },
                     itemLabel = {
                         when (it) {
-                            "nslookup" -> if (isPersian) "تست دامنه" else "NSLookup"
-                            "ping" -> if (isPersian) "پینگ و اتلاف" else "Ping & Loss"
-                            "leak" -> if (isPersian) "تست نشت و امنیت" else "Leak Test"
+                            "services" -> if (isPersian) "بازی و سرویس" else "Services"
+                            "nslookup" -> if (isPersian) "دامنه" else "NSLookup"
+                            "ping" -> if (isPersian) "پینگ" else "Ping"
+                            "leak" -> if (isPersian) "نشت" else "Leak"
                             else -> it
                         }
                     },
@@ -247,7 +251,11 @@ fun SpeedTestScreen(
                 )
             }
 
-            if (testMode == "nslookup") {
+            if (testMode == "services") {
+                item(key = "service_test") {
+                    ServiceTestSection(repository, allServers, connectToDns, isPersian)
+                }
+            } else if (testMode == "nslookup") {
                 // NSLookup Benchmark Card (scrolls with content)
                 item(key = "nslookup_card") {
                     IosGroupedCard(cornerRadius = 18.dp) {
