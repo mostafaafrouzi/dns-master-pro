@@ -19,7 +19,8 @@ android {
         applicationId = "com.afrouzi.dnsmaster"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
+        // major * 10000 + minor * 100 + patch, so that it is always above what any store has
+        versionCode = 10300
         versionName = "1.3.0"
         vectorDrawables.useSupportLibrary = true
     }

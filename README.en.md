@@ -99,7 +99,7 @@ Most DNS changing applications on Google Play are cluttered with **intrusive ful
 | minSdk / targetSdk / compileSdk | 24 / 36 / 36 |
 | Kotlin / Compose Compiler | 2.3.20 |
 | Version | 1.3.0 |
-| Version Code | 6 |
+| Version Code | 10300 |
 
 </div>
 
