@@ -22,6 +22,7 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '17'
+        cache: gradle
 
     - name: Test and lint
       run: ./gradlew testStandardDebugUnitTest testBazaarDebugUnitTest lintStandardDebug lintBazaarDebug
