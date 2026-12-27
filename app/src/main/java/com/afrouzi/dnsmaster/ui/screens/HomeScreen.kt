@@ -54,6 +54,9 @@ import com.afrouzi.dnsmaster.util.NetworkInfoState
 import com.afrouzi.dnsmaster.util.NetworkTransport
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +76,7 @@ import com.afrouzi.dnsmaster.service.DnsVpnService
 import com.afrouzi.dnsmaster.theme.*
 import com.afrouzi.dnsmaster.ui.components.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -99,19 +103,23 @@ fun HomeScreen(
     }
 
     // Uptime ticker
+    val lifecycleOwner = LocalLifecycleOwner.current
     var uptimeString by remember { mutableStateOf("00:00:00") }
     var lastActiveDuration by remember { mutableStateOf("00:00:00") }
     LaunchedEffect(connectionState, connectedStartTime) {
         if (connectionState == VpnConnectionState.CONNECTED && connectedStartTime > 0) {
-            while (true) {
-                val elapsedSeconds = (System.currentTimeMillis() - connectedStartTime) / 1000
-                val hours = elapsedSeconds / 3600
-                val minutes = (elapsedSeconds % 3600) / 60
-                val seconds = elapsedSeconds % 60
-                val formatted = String.format("%02d:%02d:%02d", hours, minutes, seconds)
-                uptimeString = formatted
-                lastActiveDuration = formatted
-                delay(1000)
+            // Not while the app is in the background, where it would only drain the battery
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    val elapsedSeconds = (System.currentTimeMillis() - connectedStartTime) / 1000
+                    val hours = elapsedSeconds / 3600
+                    val minutes = (elapsedSeconds % 3600) / 60
+                    val seconds = elapsedSeconds % 60
+                    val formatted = String.format("%02d:%02d:%02d", hours, minutes, seconds)
+                    uptimeString = formatted
+                    lastActiveDuration = formatted
+                    delay(1000)
+                }
             }
         } else {
             uptimeString = "00:00:00"
@@ -129,10 +137,9 @@ fun HomeScreen(
 
     // Advanced Features states
     val isDohActive by DnsRepository.isDohActive.collectAsState()
+    val isDohUnavailable by DnsRepository.isDohUnavailable.collectAsState()
     val cacheHitsCount by DnsRepository.cacheHitsCount.collectAsState()
     val autoDisconnectSeconds by DnsRepository.autoDisconnectRemainingSeconds.collectAsState()
-    val hasPromptedBattery by repository.promptedBatteryFlow.collectAsState(initial = false)
-    var dismissedBatteryThisSession by rememberSaveable { mutableStateOf(false) }
     var showBatteryDialog by remember { mutableStateOf(false) }
 
     val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
@@ -153,7 +160,7 @@ fun HomeScreen(
         networkInfo = NetworkDiagnosticsHelper.getNetworkInfo(context)
         if (connectionState == VpnConnectionState.CONNECTED) {
             wasConnected = true
-            if (!isAppExemptFromBattery() && !dismissedBatteryThisSession) {
+            if (!isAppExemptFromBattery() && !repository.promptedBatteryFlow.first()) {
                 showBatteryDialog = true
             }
         } else if (wasConnected && connectionState == VpnConnectionState.DISCONNECTED) {
@@ -344,6 +351,18 @@ fun HomeScreen(
                             color = if (livePing != null) AppleGreen else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                if (connectionState == VpnConnectionState.CONNECTED && isDohUnavailable) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = if (isPersian)
+                            "این سرور DoH ندارد؛ درخواست‌ها بدون رمز ارسال می‌شوند"
+                        else
+                            "This server has no DoH; queries are sent unencrypted",
+                        color = AppleOrange,
+                        fontSize = 12.sp
+                    )
                 }
 
                 // Advanced Status Badges (DoH, Cache Hits, Timer)
@@ -1106,7 +1125,6 @@ fun HomeScreen(
                 showBatteryDialog = false
             },
             onDismiss = {
-                dismissedBatteryThisSession = true
                 coroutineScope.launch {
                     repository.setPromptedBatteryExemption(true)
                 }

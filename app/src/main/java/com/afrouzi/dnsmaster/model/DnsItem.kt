@@ -16,5 +16,9 @@ data class DnsItem(
     val dohUrl: String? = null,
     val pingMs: Long? = null,
     val primaryIpv6: String? = null,
-    val secondaryIpv6: String? = null
-)
+    val secondaryIpv6: String? = null,
+    val extraCategories: Set<String> = emptySet()
+) {
+    fun isIn(category: DnsCategory): Boolean =
+        this.category == category.name || category.name in extraCategories
+}

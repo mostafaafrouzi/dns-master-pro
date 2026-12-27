@@ -98,9 +98,9 @@
 | :--- | :--- |
 | Application ID | `com.afrouzi.dnsmaster` |
 | minSdk / targetSdk / compileSdk | 24 / 36 / 36 |
-| Kotlin / Compose Compiler | 2.0.21 |
-| Version | 1.0.0 |
-| Version Code | 1 |
+| Kotlin / Compose Compiler | 2.3.20 |
+| Version | 1.3.0 |
+| Version Code | 10300 |
 
 </div>
 
@@ -112,13 +112,13 @@ git clone https://github.com/mostafaafrouzi/dns-master-pro.git
 cd dns-master-pro
 
 # بیلد نسخه دیباگ
-./gradlew assembleDebug
+./gradlew assembleStandardDebug
 
 # بیلد نسخه نهایی (Release)
-./gradlew assembleRelease
+./gradlew assembleStandardRelease
 
 # نصب روی دستگاه یا امولاتور
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/standard/release/app-standard-release.apk
 ```
 
 ---

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.afrouzi.dnsmaster.core.network.DnsLeakReport
+import com.afrouzi.dnsmaster.core.network.DnsLeakStatus
 import com.afrouzi.dnsmaster.core.network.DnsLeakTester
 import com.afrouzi.dnsmaster.core.network.DnsLookupEngine
 import com.afrouzi.dnsmaster.core.network.DnsLookupResult
@@ -76,7 +78,7 @@ fun SpeedTestScreen(
     val allServers = remember(customList) { customList + DefaultDnsServers.list }
 
     // Test Modes: "ping" vs "nslookup"
-    var testMode by remember { mutableStateOf("nslookup") }
+    var testMode by rememberSaveable { mutableStateOf("services") }
 
     // Ping State
     var isPingTesting by remember { mutableStateOf(false) }
@@ -102,7 +104,7 @@ fun SpeedTestScreen(
         if (!isLeakTesting) {
             isLeakTesting = true
             coroutineScope.launch {
-                val report = DnsLeakTester.runLeakTest(connectedDns)
+                val report = DnsLeakTester.runLeakTest(context, connectedDns)
                 leakReport = report
                 isLeakTesting = false
             }
@@ -216,7 +218,9 @@ fun SpeedTestScreen(
         if (selectedCategoryFilter == null) {
             pingResults
         } else {
-            pingResults.filter { it.dnsItem.category == selectedCategoryFilter }
+            pingResults.filter { result ->
+                result.dnsItem.category == selectedCategoryFilter || selectedCategoryFilter in result.dnsItem.extraCategories
+            }
         }
     }
 
@@ -231,14 +235,15 @@ fun SpeedTestScreen(
             // Mode Selector: NSLookup vs Ping (scrolls naturally with page)
             item(key = "mode_selector") {
                 IosSegmentedControl(
-                    items = listOf("nslookup", "ping", "leak"),
+                    items = listOf("services", "nslookup", "ping", "leak"),
                     selectedItem = testMode,
                     onItemSelected = { testMode = it },
                     itemLabel = {
                         when (it) {
-                            "nslookup" -> if (isPersian) "تست دامنه" else "NSLookup"
-                            "ping" -> if (isPersian) "پینگ و اتلاف" else "Ping & Loss"
-                            "leak" -> if (isPersian) "تست نشت و امنیت" else "Leak Test"
+                            "services" -> if (isPersian) "بازی و سرویس" else "Services"
+                            "nslookup" -> if (isPersian) "دامنه" else "NSLookup"
+                            "ping" -> if (isPersian) "پینگ" else "Ping"
+                            "leak" -> if (isPersian) "نشت" else "Leak"
                             else -> it
                         }
                     },
@@ -246,7 +251,11 @@ fun SpeedTestScreen(
                 )
             }
 
-            if (testMode == "nslookup") {
+            if (testMode == "services") {
+                item(key = "service_test") {
+                    ServiceTestSection(repository, allServers, connectToDns, isPersian)
+                }
+            } else if (testMode == "nslookup") {
                 // NSLookup Benchmark Card (scrolls with content)
                 item(key = "nslookup_card") {
                     IosGroupedCard(cornerRadius = 18.dp) {
@@ -759,8 +768,12 @@ fun SpeedTestScreen(
                 // If leak report is available, show details
                 leakReport?.let { report ->
                     item(key = "leak_report_result") {
-                        val isSecure = report.isSecure
-                        val statusColor = if (isSecure) AppleGreen else AppleRed
+                        val isSecure = report.status == DnsLeakStatus.NO_LEAK_FOUND
+                        val statusColor = when (report.status) {
+                            DnsLeakStatus.NO_LEAK_FOUND -> AppleGreen
+                            DnsLeakStatus.LEAK -> AppleRed
+                            DnsLeakStatus.NOT_CONNECTED, DnsLeakStatus.INCONCLUSIVE -> AppleOrange
+                        }
 
                         IosGroupedCard(
                             cornerRadius = 16.dp,
@@ -789,10 +802,15 @@ fun SpeedTestScreen(
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = if (isSecure) {
-                                                if (isPersian) "کاملاً ایمن - بدون نشت" else "Secure - No Leak"
-                                            } else {
-                                                if (isPersian) "هشدار - احتمال نشت DNS" else "Warning - Potential Leak"
+                                            text = when (report.status) {
+                                                DnsLeakStatus.NO_LEAK_FOUND ->
+                                                    if (isPersian) "نشتی پیدا نشد" else "No Leak Found"
+                                                DnsLeakStatus.LEAK ->
+                                                    if (isPersian) "هشدار - نشت DNS" else "Warning - DNS Leak"
+                                                DnsLeakStatus.NOT_CONNECTED ->
+                                                    if (isPersian) "متصل نیستید" else "Not Connected"
+                                                DnsLeakStatus.INCONCLUSIVE ->
+                                                    if (isPersian) "نتیجه نامشخص" else "Inconclusive"
                                             },
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold,
@@ -832,12 +850,12 @@ fun SpeedTestScreen(
                                 ) {
                                     Column {
                                         Text(
-                                            text = if (isPersian) "ارائه‌دهنده فعال" else "Active Resolver",
+                                            text = if (isPersian) "سرور انتخابی" else "Configured Server",
                                             fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = report.organizationOrIsp,
+                                            text = report.testedDns?.name ?: "--",
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface
@@ -846,7 +864,7 @@ fun SpeedTestScreen(
 
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = if (isPersian) "آی‌پی سرور بالادست" else "Upstream IP",
+                                            text = if (isPersian) "آی‌پی خروجی سرور" else "Resolver Egress IP",
                                             fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

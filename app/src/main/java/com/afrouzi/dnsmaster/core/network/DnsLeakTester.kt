@@ -1,139 +1,132 @@
 package com.afrouzi.dnsmaster.core.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Build
+import com.afrouzi.dnsmaster.data.repository.DnsRepository
 import com.afrouzi.dnsmaster.model.DnsItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
+
+enum class DnsLeakStatus { NO_LEAK_FOUND, LEAK, NOT_CONNECTED, INCONCLUSIVE }
 
 data class DnsLeakReport(
+    val status: DnsLeakStatus,
     val testedDns: DnsItem?,
+    /** Address from which the configured resolver queries authoritative servers. */
     val detectedResolverIp: String?,
-    val organizationOrIsp: String,
-    val isSecure: Boolean,
     val responseTimeMs: Long,
     val summaryEn: String,
     val summaryFa: String
 )
 
+/** Looks for the ways in which queries can bypass the selected server, using observable facts only. */
 object DnsLeakTester {
 
-    private const val LEAK_CHECK_HOST = "whoami.akamai.net"
+    /** Resolves to the address of the resolver that asks for it. */
+    private const val WHOAMI_HOST = "whoami.akamai.net"
 
-    suspend fun runLeakTest(connectedDns: DnsItem?): DnsLeakReport = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        val dnsIp = connectedDns?.primaryIp ?: "1.1.1.1"
+    /**
+     * RFC 5737 documentation address where no server can exist. If a query sent there is answered,
+     * something on the network path intercepts port 53.
+     */
+    private const val UNREACHABLE_SERVER = "198.51.100.53"
 
-        // 1. Direct RFC 1035 UDP query to whoami.akamai.net
-        val lookupResult = DnsLookupEngine.resolve(domain = LEAK_CHECK_HOST, serverIp = dnsIp, timeoutMs = 3500)
-        val elapsed = System.currentTimeMillis() - start
-
-        val resolverIp = lookupResult.resolvedIps.firstOrNull() ?: fetchPublicTraceIp()
-
-        if (resolverIp != null) {
-            val org = identifyOrganization(resolverIp, connectedDns)
-            val isMatch = isResolverMatching(org, connectedDns)
-
-            val summaryEn = if (isMatch) {
-                "No DNS leak detected. All queries securely handled by ${connectedDns?.name ?: org}."
-            } else {
-                "Potential DNS leak detected! Queries are being routed through $org ($resolverIp)."
+    suspend fun runLeakTest(context: Context, connectedDns: DnsItem?): DnsLeakReport =
+        withContext(Dispatchers.IO) {
+            if (connectedDns == null) {
+                return@withContext evaluate(null, null, false, false, null, 0L)
             }
+            val dohActive = DnsRepository.isDohActive.value
 
-            val summaryFa = if (isMatch) {
-                "هیچ‌گونه نشت DNS شناسایی نشد. کلیه درخواست‌ها با امنیت کامل توسط ${connectedDns?.name ?: org} پردازش می‌شوند."
-            } else {
-                "احتمال نشت DNS! درخواست‌ها توسط سرور $org ($resolverIp) پاسخ داده می‌شوند."
-            }
+            val intercepted = async { isPort53Intercepted() }
+            val lookup = if (dohActive) lookupOverHttps(connectedDns) else lookupOverUdp(connectedDns)
 
-            DnsLeakReport(
-                testedDns = connectedDns,
-                detectedResolverIp = resolverIp,
-                organizationOrIsp = org,
-                isSecure = isMatch,
-                responseTimeMs = elapsed,
-                summaryEn = summaryEn,
-                summaryFa = summaryFa
-            )
-        } else {
-            DnsLeakReport(
-                testedDns = connectedDns,
-                detectedResolverIp = null,
-                organizationOrIsp = "Unknown / Timeout",
-                isSecure = false,
-                responseTimeMs = elapsed,
-                summaryEn = "Unable to reach leak verification endpoint. Check internet connection.",
-                summaryFa = "امکان برقراری ارتباط با اندپوینت تست نشت فراهم نشد. اتصال اینترنت را بررسی کنید."
+            evaluate(
+                connectedDns = connectedDns,
+                privateDnsHost = strictPrivateDnsHost(context),
+                port53Intercepted = intercepted.await(),
+                dohActive = dohActive,
+                resolverIp = lookup?.resolvedIps?.firstOrNull(),
+                responseTimeMs = lookup?.latencyMs ?: 0L
             )
         }
+
+    /** Whether something on the network answers DNS queries on behalf of other servers. */
+    suspend fun isPort53Intercepted(): Boolean {
+        val probe = DnsLookupEngine.resolve("google.com", UNREACHABLE_SERVER, 2000)
+        return probe.rCode != "TIMEOUT" && probe.rCode != "ERROR"
     }
 
-    private fun fetchPublicTraceIp(): String? {
-        return try {
-            val url = URL("https://cloudflare.com/cdn-cgi/trace")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3000
-                readTimeout = 3000
-                requestMethod = "GET"
-            }
-            conn.inputStream.use { stream ->
-                val reader = BufferedReader(InputStreamReader(stream))
-                var line: String?
-                var ip: String? = null
-                while (reader.readLine().also { line = it } != null) {
-                    val l = line ?: break
-                    if (l.startsWith("ip=")) {
-                        ip = l.substringAfter("ip=").trim()
-                        break
-                    }
-                }
-                ip
-            }
-        } catch (e: Exception) {
-            null
+    private suspend fun lookupOverUdp(dns: DnsItem): DnsLookupResult? {
+        for (ip in listOf(dns.primaryIp, dns.secondaryIp).filter { it.isNotBlank() }) {
+            val result = DnsLookupEngine.resolve(WHOAMI_HOST, ip, 3000)
+            if (result.isSuccess) return result
         }
+        return null
     }
 
-    private fun identifyOrganization(ip: String, expectedDns: DnsItem?): String {
-        val expectedName = expectedDns?.name?.lowercase() ?: ""
-        val expectedId = expectedDns?.id?.lowercase() ?: ""
-
-        if (expectedId.contains("cloudflare") || expectedName.contains("cloudflare") || ip.startsWith("172.68.") || ip.startsWith("162.158.") || ip.startsWith("108.162.")) {
-            return "Cloudflare Anycast DNS"
-        }
-        if (expectedId.contains("google") || expectedName.contains("google") || ip.startsWith("74.125.") || ip.startsWith("172.217.")) {
-            return "Google Public DNS"
-        }
-        if (expectedId.contains("shecan") || expectedName.contains("شکن") || ip.startsWith("178.22.") || ip.startsWith("185.51.")) {
-            return "Shecan Anti-Sanction"
-        }
-        if (expectedId.contains("electro") || expectedName.contains("الکترو") || ip.startsWith("78.157.")) {
-            return "Electro Anti-Sanction"
-        }
-        if (expectedId.contains("quad9") || ip.startsWith("149.112.") || ip.startsWith("9.9.")) {
-            return "Quad9 Security Resolver"
-        }
-        if (expectedId.contains("adguard") || ip.startsWith("94.140.")) {
-            return "AdGuard DNS"
-        }
-
-        return expectedDns?.name ?: "Public Resolver ($ip)"
+    private fun lookupOverHttps(dns: DnsItem): DnsLookupResult? {
+        val url = dns.dohUrl ?: return null
+        val start = System.nanoTime()
+        val bootstrap = listOf(dns.primaryIp, dns.secondaryIp).filter { it.isNotBlank() }
+        val response = DohResolver.resolve(url, bootstrap, DnsLookupEngine.buildDnsQuery(WHOAMI_HOST, 0)) ?: return null
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        return DnsLookupEngine.parseDnsResponse(WHOAMI_HOST, url, 0, response, elapsedMs)
     }
 
-    private fun isResolverMatching(org: String, expectedDns: DnsItem?): Boolean {
-        if (expectedDns == null) return true
-        val orgLower = org.lowercase()
-        val expectedNameLower = expectedDns.name.lowercase()
-        val expectedIdLower = expectedDns.id.lowercase()
+    /** Host of Android's "Private DNS" setting, which takes precedence over the DNS of a VPN. */
+    private fun strictPrivateDnsHost(context: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        return cm.getLinkProperties(cm.activeNetwork)?.privateDnsServerName
+    }
 
-        return orgLower.contains("cloudflare") && (expectedNameLower.contains("cloudflare") || expectedIdLower.contains("cloudflare")) ||
-                orgLower.contains("google") && (expectedNameLower.contains("google") || expectedIdLower.contains("google")) ||
-                orgLower.contains("shecan") && (expectedNameLower.contains("شکن") || expectedIdLower.contains("shecan")) ||
-                orgLower.contains("electro") && (expectedNameLower.contains("الکترو") || expectedIdLower.contains("electro")) ||
-                orgLower.contains("quad9") && (expectedNameLower.contains("quad9") || expectedIdLower.contains("quad9")) ||
-                orgLower.contains("adguard") && (expectedNameLower.contains("adguard") || expectedIdLower.contains("adguard")) ||
-                orgLower.contains(expectedNameLower)
+    internal fun evaluate(
+        connectedDns: DnsItem?,
+        privateDnsHost: String?,
+        port53Intercepted: Boolean,
+        dohActive: Boolean,
+        resolverIp: String?,
+        responseTimeMs: Long
+    ): DnsLeakReport {
+        fun report(status: DnsLeakStatus, en: String, fa: String) =
+            DnsLeakReport(status, connectedDns, resolverIp, responseTimeMs, en, fa)
+
+        val name = connectedDns?.name
+        return when {
+            connectedDns == null -> report(
+                DnsLeakStatus.NOT_CONNECTED,
+                "DNS Master is off, so your network's default DNS is in use. Connect first, then run the test.",
+                "دی‌ان‌اس مستر خاموش است و DNS پیش‌فرض شبکه استفاده می‌شود. ابتدا متصل شوید و بعد تست را اجرا کنید."
+            )
+            privateDnsHost != null -> report(
+                DnsLeakStatus.LEAK,
+                "Android's Private DNS is set to $privateDnsHost, so queries go there instead of $name. " +
+                    "Turn Private DNS off in the network settings.",
+                "تنظیم Private DNS اندروید روی $privateDnsHost است و درخواست‌ها به‌جای $name به آنجا می‌روند. " +
+                    "آن را از تنظیمات شبکه خاموش کنید."
+            )
+            port53Intercepted && !dohActive -> report(
+                DnsLeakStatus.LEAK,
+                "Your network intercepts DNS traffic (port 53), so answers may not come from $name. " +
+                    "Use a server with DoH and turn DoH on.",
+                "شبکه شما ترافیک DNS (پورت ۵۳) را رهگیری می‌کند و پاسخ‌ها ممکن است از $name نباشند. " +
+                    "از سروری با پشتیبانی DoH استفاده کنید و DoH را روشن کنید."
+            )
+            resolverIp == null -> report(
+                DnsLeakStatus.INCONCLUSIVE,
+                "$name did not answer the test query. Check your connection or try another server.",
+                "$name به درخواست تست پاسخ نداد. اتصال اینترنت را بررسی کنید یا سرور دیگری را امتحان کنید."
+            )
+            else -> report(
+                DnsLeakStatus.NO_LEAK_FOUND,
+                "$name answered, and no Private DNS override or port 53 interception was found. " +
+                    "Apps excluded by split tunneling are not covered.",
+                "$name پاسخ داد و تداخل Private DNS یا رهگیری پورت ۵۳ دیده نشد. " +
+                    "برنامه‌هایی که در تفکیک ترافیک استثنا شده‌اند شامل این نتیجه نیستند."
+            )
+        }
     }
 }

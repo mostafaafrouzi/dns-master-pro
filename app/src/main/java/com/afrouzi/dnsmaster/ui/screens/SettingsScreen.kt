@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.afrouzi.dnsmaster.BuildConfig
 import com.afrouzi.dnsmaster.R
 import com.afrouzi.dnsmaster.data.repository.DnsRepository
+import com.afrouzi.dnsmaster.store.StoreFeatures
 import com.afrouzi.dnsmaster.theme.*
 import com.afrouzi.dnsmaster.ui.components.*
 import kotlinx.coroutines.launch
@@ -52,10 +53,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    val currentLanguage by repository.languageFlow.collectAsState(initial = DnsRepository.currentLanguage.value)
+    val currentLanguage by repository.languageFlow.collectAsState(initial = remember { DnsRepository.currentLanguage.value })
     val currentTheme by repository.themeFlow.collectAsState(initial = "dark")
     val autoConnectBoot by repository.autoConnectBootFlow.collectAsState(initial = false)
     val dohEnabled by repository.dohEnabledFlow.collectAsState(initial = false)
+    val dohPlainFallback by repository.dohPlainFallbackFlow.collectAsState(initial = false)
     val localCacheEnabled by repository.localCacheEnabledFlow.collectAsState(initial = true)
     val autoDisconnectMinutes by repository.autoDisconnectMinutesFlow.collectAsState(initial = 0)
     val splitTunnelMode by repository.splitTunnelModeFlow.collectAsState(initial = com.afrouzi.dnsmaster.model.SplitTunnelMode.ALL_APPS)
@@ -322,47 +324,79 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         IosGroupedCard(cornerRadius = 16.dp) {
-            // DNS over HTTPS (DoH RFC 8484)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IosIconBadge(icon = Icons.Default.Lock, color = AppleBlue)
+            if (StoreFeatures.DOH) {
+                // DNS over HTTPS (DoH RFC 8484)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IosIconBadge(icon = Icons.Default.Lock, color = AppleBlue)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = if (isPersian) "دی‌ان‌اس رمزنگاری‌شده (DoH)" else "DNS over HTTPS (DoH)",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (isPersian)
+                                    "رمزنگاری درخواست‌ها از طریق پروتکل امن HTTPS (RFC 8484) جهت افزایش امنیت و حریم خصوصی"
+                                else
+                                    "Encrypt queries via HTTPS (RFC 8484) so that others on the network cannot read or alter them",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = if (isPersian) "دی‌ان‌اس رمزنگاری‌شده (DoH)" else "DNS over HTTPS (DoH)",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (isPersian)
-                                "رمزنگاری درخواست‌ها از طریق پروتکل امن HTTPS (RFC 8484) جهت افزایش امنیت و حریم خصوصی"
-                            else
-                                "Encrypt queries via HTTPS (RFC 8484) to defeat ISP tampering",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    IosSwitch(
+                        checked = dohEnabled,
+                        onCheckedChange = { checked ->
+                            coroutineScope.launch { repository.setDohEnabled(checked) }
+                        }
+                    )
+                }
+
+                if (dohEnabled) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(start = 58.dp, end = 16.dp, bottom = 16.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isPersian) "ارسال بدون رمز هنگام خطای DoH" else "Send unencrypted if DoH fails",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (isPersian)
+                                    "خاموش: درخواست‌ها هرگز بدون رمز ارسال نمی‌شوند، ولی اگر DoH سرور در دسترس نباشد سایت‌ها باز نمی‌شوند"
+                                else
+                                    "Off: queries are never sent in plain text, but sites do not load while the server's DoH is unreachable",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        IosSwitch(
+                            checked = dohPlainFallback,
+                            onCheckedChange = { checked ->
+                                coroutineScope.launch { repository.setDohPlainFallback(checked) }
+                            }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                IosSwitch(
-                    checked = dohEnabled,
-                    onCheckedChange = { checked ->
-                        coroutineScope.launch { repository.setDohEnabled(checked) }
-                    }
-                )
+                IosHairlineDivider(startIndent = 16.dp)
             }
-
-            IosHairlineDivider(startIndent = 16.dp)
 
             // Local DNS Cache
             Row(
@@ -673,7 +707,7 @@ fun SettingsScreen(
                     text = if (isPersian)
                         "دی‌ان‌اس مستر یک ابزار متن‌باز، مدرن و فوق‌العاده سریع برای تغییر DNS بدون نیاز به روت است. این برنامه با تفکیک ترافیک و مانیتورینگ دقیق تاخیر، امنیت حریم خصوصی و پایداری اینترنت شما را تضمین می‌کند."
                     else
-                        "DNS Master is an open-source, modern, and ultra-fast DNS changer requiring no root. It protects your privacy, reduces latency, and bypasses restrictive filters cleanly.",
+                        "DNS Master is an open-source, modern, and ultra-fast DNS changer requiring no root. It helps you find the DNS server that works best on your connection.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 19.sp
@@ -765,20 +799,7 @@ fun SettingsScreen(
 
                 IosHairlineDivider(startIndent = 42.dp)
 
-                // Link 2: GitHub Profile
-                DeveloperLinkRow(
-                    drawableId = R.drawable.ic_github,
-                    title = if (isPersian) "گیت‌هاب (GitHub)" else "GitHub Profile",
-                    subtitle = "github.com/mostafaafrouzi",
-                    isPersian = isPersian,
-                    onClick = {
-                        openUrl("https://github.com/mostafaafrouzi")
-                    }
-                )
-
-                IosHairlineDivider(startIndent = 42.dp)
-
-                // Link 3: LinkedIn Profile
+                // LinkedIn Profile
                 DeveloperLinkRow(
                     drawableId = R.drawable.ic_linkedin,
                     title = if (isPersian) "لینکدین (LinkedIn)" else "LinkedIn Profile",
@@ -789,31 +810,16 @@ fun SettingsScreen(
                     }
                 )
 
-                IosHairlineDivider(startIndent = 42.dp)
-
-                // Link 4: CafeBazaar Apps (Requested)
-                DeveloperLinkRow(
-                    drawableId = R.drawable.ic_cafebazaar,
-                    title = if (isPersian) "برنامه‌های دیگر در بازار" else "Other apps on CafeBazaar",
-                    subtitle = "cafebazaar.ir/developer/057657612999",
-                    isPersian = isPersian,
-                    onClick = {
-                        openUrl("https://cafebazaar.ir/developer/057657612999")
-                    }
-                )
-
-                IosHairlineDivider(startIndent = 42.dp)
-
-                // Link 5: Myket Apps (Requested)
-                DeveloperLinkRow(
-                    drawableId = R.drawable.ic_myket,
-                    title = if (isPersian) "برنامه‌های دیگر من در مایکت" else "Other apps on Myket",
-                    subtitle = "myket.ir/developer/dev-102174",
-                    isPersian = isPersian,
-                    onClick = {
-                        openUrl("https://myket.ir/developer/dev-102174")
-                    }
-                )
+                StoreFeatures.links.forEach { link ->
+                    IosHairlineDivider(startIndent = 42.dp)
+                    DeveloperLinkRow(
+                        drawableId = link.icon,
+                        title = if (isPersian) link.titleFa else link.titleEn,
+                        subtitle = link.subtitle,
+                        isPersian = isPersian,
+                        onClick = { openUrl(link.url) }
+                    )
+                }
             }
         }
 

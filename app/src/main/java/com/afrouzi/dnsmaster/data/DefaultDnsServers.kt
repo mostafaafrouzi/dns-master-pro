@@ -2,9 +2,26 @@ package com.afrouzi.dnsmaster.data
 
 import com.afrouzi.dnsmaster.model.DnsCategory
 import com.afrouzi.dnsmaster.model.DnsItem
+import com.afrouzi.dnsmaster.store.StoreFeatures
 
 object DefaultDnsServers {
-    val list: List<DnsItem> = listOf(
+    /** Entries that were merged into another one in 1.3.0. */
+    private val mergedIds = mapOf(
+        "radar" to "radar_game",
+        "electro_game" to "electro",
+        "cloudflare_gaming" to "cloudflare",
+        "google_gaming" to "google",
+        "level3_gaming" to "level3"
+    )
+
+    fun currentId(id: String): String = mergedIds[id] ?: id
+
+    val list: List<DnsItem> by lazy {
+        (all + StoreFeatures.extraServers)
+            .map { if (StoreFeatures.DOH) it else it.copy(dohUrl = null) }
+    }
+
+    private val all: List<DnsItem> = listOf(
         // Fast & General (سرورهای عمومی و پرسرعت جهانی)
         DnsItem(
             id = "cloudflare",
@@ -59,17 +76,6 @@ object DefaultDnsServers {
             secondaryIpv6 = "2620:119:53::53"
         ),
         DnsItem(
-            id = "controld",
-            name = "Control D",
-            primaryIp = "76.76.2.0",
-            secondaryIp = "76.76.10.0",
-            category = DnsCategory.FAST.name,
-            descriptionEn = "Fast uncensored DNS without telemetry or logging.",
-            descriptionFa = "سرویس مدرن و پرسرعت بدون ذخیره گزارش و لاگ کاربر.",
-            dohUrl = "https://freedns.controld.com/p0",
-            isFavorite = false
-        ),
-        DnsItem(
             id = "yandex_dns",
             name = "Yandex DNS",
             primaryIp = "77.88.8.8",
@@ -100,16 +106,6 @@ object DefaultDnsServers {
             isFavorite = false
         ),
         DnsItem(
-            id = "dnswatch",
-            name = "DNS.WATCH",
-            primaryIp = "84.200.69.80",
-            secondaryIp = "84.200.70.40",
-            category = DnsCategory.FAST.name,
-            descriptionEn = "Uncensored, neutral, and privacy-friendly DNS hosted in Germany.",
-            descriptionFa = "دی‌ان‌اس بدون سانسور، بی‌طرف و حامی حریم شخصی در آلمان.",
-            isFavorite = false
-        ),
-        DnsItem(
             id = "gcore",
             name = "G-Core DNS",
             primaryIp = "95.85.95.85",
@@ -117,16 +113,6 @@ object DefaultDnsServers {
             category = DnsCategory.FAST.name,
             descriptionEn = "Anycast infrastructure DNS with low global latency.",
             descriptionFa = "زیرساخت ابری Anycast با تأخیر بسیار پایین در خاورمیانه و جهان.",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "opennic",
-            name = "OpenNIC Project",
-            primaryIp = "23.94.60.240",
-            secondaryIp = "128.52.130.209",
-            category = DnsCategory.FAST.name,
-            descriptionEn = "Democratic, community-governed alternative DNS with censorship resistance.",
-            descriptionFa = "پروژه متن‌باز و غیرمتمرکز OpenNIC مقاوم در برابر سانسور و مسدودی.",
             isFavorite = false
         ),
         DnsItem(
@@ -177,7 +163,8 @@ object DefaultDnsServers {
             primaryIp = "78.157.42.101",
             secondaryIp = "78.157.42.100",
             category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Fast proxy DNS for bypassing sanctions, gaming, and downloading apps.",
+            extraCategories = setOf(DnsCategory.GAMING.name),
+            descriptionEn = "Iranian anti-sanction DNS for games, downloads and online services.",
             descriptionFa = "دی‌ان‌اس پرسرعت الکترو برای رفع تحریم‌ها، دانلود و دسترسی به سرویس‌ها.",
             isFavorite = true
         ),
@@ -192,32 +179,13 @@ object DefaultDnsServers {
             isFavorite = false
         ),
         DnsItem(
-            id = "radar",
-            name = "رادار (Radar)",
-            primaryIp = "10.202.10.10",
-            secondaryIp = "10.202.10.11",
-            category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Optimized routing for gaming and international sanction bypass.",
-            descriptionFa = "بهینه‌سازی مسیرها و رفع تحریم‌های اعمال‌شده بر اینترنت ایران.",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "sama",
-            name = "سما (Sama DNS)",
-            primaryIp = "89.144.176.100",
-            secondaryIp = "89.144.176.101",
-            category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Iranian anti-sanction DNS providing reliable access to restricted developer tools.",
-            descriptionFa = "سرویس تحریم‌شکن سما برای دسترسی پایدار به کتابخانه‌ها و مخازن کد.",
-            isFavorite = false
-        ),
-        DnsItem(
             id = "shelter",
             name = "شلتر (Shelter DNS)",
-            primaryIp = "185.88.152.12",
-            secondaryIp = "185.88.152.13",
+            primaryIp = "94.103.125.157",
+            secondaryIp = "94.103.125.158",
             category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Specialized anti-sanction resolver bypassing IP and geo restrictions.",
+            extraCategories = setOf(DnsCategory.GAMING.name),
+            descriptionEn = "Iranian anti-sanction DNS for games and online services.",
             descriptionFa = "دی‌ان‌اس تحریم‌شکن شلتر برای باز کردن خدمات تحریم‌شده خارجی.",
             isFavorite = false
         ),
@@ -229,51 +197,10 @@ object DefaultDnsServers {
             primaryIp = "10.202.10.10",
             secondaryIp = "10.202.10.11",
             category = DnsCategory.GAMING.name,
-            descriptionEn = "Dedicated game server routes with reduced ping and packet loss.",
-            descriptionFa = "مسیرهای اختصاصی بازی‌های آنلاین برای کاهش پینگ و حل پکت‌لاس.",
+            extraCategories = setOf(DnsCategory.ANTI_SANCTION.name),
+            descriptionEn = "Iranian anti-sanction DNS focused on online games.",
+            descriptionFa = "دی‌ان‌اس ایرانی رفع تحریم با تمرکز بر بازی‌های آنلاین.",
             isFavorite = true
-        ),
-        DnsItem(
-            id = "electro_game",
-            name = "Electro Gaming",
-            primaryIp = "78.157.42.100",
-            secondaryIp = "78.157.42.101",
-            category = DnsCategory.GAMING.name,
-            descriptionEn = "Low latency gaming DNS resolving global multiplayer matchmaking.",
-            descriptionFa = "بهینه‌شده برای ورود به لابی‌ها و مچ‌میکینگ سریع بازی‌های آنلاین.",
-            isFavorite = true
-        ),
-        DnsItem(
-            id = "cloudflare_gaming",
-            name = "Cloudflare Gaming",
-            primaryIp = "1.1.1.1",
-            secondaryIp = "1.0.0.1",
-            category = DnsCategory.GAMING.name,
-            descriptionEn = "Low jitter and fast query response ideal for real-time competitive gaming.",
-            descriptionFa = "پاسخ‌دهی آنی و حداقل نوسان پینگ مناسب بازی‌های رقابتی.",
-            dohUrl = "https://cloudflare-dns.com/dns-query",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "google_gaming",
-            name = "Google Gaming DNS",
-            primaryIp = "8.8.8.8",
-            secondaryIp = "8.8.4.4",
-            category = DnsCategory.GAMING.name,
-            descriptionEn = "Global edge caching for consistent game matchmaking and updates.",
-            descriptionFa = "اتصال پایدار و کش قدرتمند برای پچ‌ها و بازی‌های آنلاین سراسری.",
-            dohUrl = "https://dns.google/dns-query",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "level3_gaming",
-            name = "Level3 Gaming (Lumen)",
-            primaryIp = "209.244.0.3",
-            secondaryIp = "209.244.0.4",
-            category = DnsCategory.GAMING.name,
-            descriptionEn = "Tier-1 direct routing with ultra-low hop counts to international game servers.",
-            descriptionFa = "مسیریابی رده اول Tier-1 با کمترین هاپ به سرورهای خارجی بازی‌ها.",
-            isFavorite = false
         ),
 
         // Privacy & Ad-Blocking (ضد تبلیغات و ردیابی)
@@ -298,26 +225,6 @@ object DefaultDnsServers {
             category = DnsCategory.PRIVACY.name,
             descriptionEn = "Modern security and privacy DNS with customizable firewall capabilities.",
             descriptionFa = "سرویس پیشرفته محافظت از حریم خصوصی با فایروال ضدجاسوسی.",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "mullvad",
-            name = "Mullvad DNS",
-            primaryIp = "194.242.2.2",
-            secondaryIp = "193.19.108.2",
-            category = DnsCategory.PRIVACY.name,
-            descriptionEn = "Privacy-first zero-log DNS hosted in Sweden by Mullvad VPN.",
-            descriptionFa = "دی‌ان‌اس ضدجاسوسی و بدون لاگ توسط شرکت خوش‌نام مول‌واد در سوئد.",
-            isFavorite = false
-        ),
-        DnsItem(
-            id = "norton_connectsafe",
-            name = "Norton ConnectSafe",
-            primaryIp = "199.85.126.10",
-            secondaryIp = "199.85.127.10",
-            category = DnsCategory.PRIVACY.name,
-            descriptionEn = "Symantec Norton threat intelligence blocking malware, phishing, and scam sites.",
-            descriptionFa = "سپر امنیتی نورتون برای مسدودسازی آنی سایت‌های فیشینگ و آلوده به ویروس.",
             isFavorite = false
         ),
         DnsItem(

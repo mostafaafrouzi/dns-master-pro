@@ -17,7 +17,8 @@ object NetworkUtils {
     }
 
     fun isValidIpv6(ip: String): Boolean {
-        if (ip.isBlank()) return false
+        // Without a colon, getByName() would look the text up as a host name
+        if (':' !in ip) return false
         return try {
             val addr = InetAddress.getByName(ip)
             addr is Inet6Address

@@ -91,7 +91,7 @@
     <string name="pref_battery_optimization_inactive">Restricted (Tap to optimize)</string>
 
     <string name="pref_doh_title">DNS over HTTPS (DoH)</string>
-    <string name="pref_doh_desc">Encrypt DNS requests using HTTPS (RFC 8484) to defeat ISP censorship &amp; packet inspection</string>
+    <string name="pref_doh_desc">Encrypt DNS requests using HTTPS (RFC 8484) so that others on the network cannot read or alter them</string>
     <string name="doh_badge">DoH Encrypted</string>
 
     <string name="pref_dns_cache_title">Local In-Memory Cache</string>

@@ -38,7 +38,8 @@
             android:name=".service.DnsVpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:foregroundServiceType="systemExempted"
-            android:exported="false">
+            android:exported="false"
+            tools:ignore="ForegroundServicePermission">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
@@ -60,7 +61,7 @@
 
         <receiver
             android:name=".service.receiver.VpnActionReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.afrouzi.dnsmaster.ACTION_DISCONNECT" />
                 <action android:name="com.afrouzi.dnsmaster.ACTION_CONNECT" />

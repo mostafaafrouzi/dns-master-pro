@@ -1,6 +1,19 @@
 ## فارسی
 
-### نسخهٔ ۱.۲.۲ (جدید)
+### نسخهٔ ۱.۳.۰ (جدید)
+- **تست بازی و سرویس:** برنامه با هر DNS واقعاً به سرورهای بازی یا سرویس وصل می‌شود و نشان می‌دهد کدام DNS آن را باز می‌کند.
+- **تست هر بازی دلخواه:** سرورهایی که بازی صدا می‌زند فقط روی همین گوشی ثبت و سپس با همهٔ DNSها تست می‌شوند.
+- **پینگ تقریبی تا منطقه‌های بازی:** بحرین، امارات، آلمان، هند و سنگاپور.
+- **DoH سریع‌تر و شفاف‌تر:** اتصال باز می‌ماند؛ اگر سرور DoH نداشته باشد هشدار می‌دهد و بدون اجازهٔ شما چیزی بدون رمز ارسال نمی‌شود.
+- **سرور دوم DNS** هنگام خرابی سرور اول استفاده می‌شود و پاسخ‌های بزرگ از راه TCP گرفته می‌شوند.
+- **تغییر تنظیمات** بدون قطع و وصل دستی اعمال می‌شود.
+- **مصرف باتری** در زمان بیکاری کاهش یافته و دکمهٔ بازگشت اصلاح شده است.
+- **تست نشت DNS** بازنویسی شده و نتیجهٔ واقعی می‌دهد.
+- **فهرست DNS** به‌روز شده؛ سرورهای تعطیل و تکراری حذف شده‌اند.
+
+---
+
+### نسخهٔ ۱.۲.۲
 **کاشی تنظیمات سریع (Quick Settings Tile) هوشمند، اعلانات پیشرفته با کرونومتر زنده و دکمه قطع اتصال (مشابه v2rayNG)، تشخیص خودکار زبان سیستم و اسکرول افقی تراشه‌های تست دامنه.**
 
 **تغییرات و بهبودهای نسخه ۱.۲.۲:**
@@ -67,7 +80,20 @@
 
 ## English
 
-### Version 1.2.2 (Latest)
+### Version 1.3.0 (Latest)
+- **Game and service test:** really connects to a service's servers through every DNS and shows which DNS opens it.
+- **Test any game:** records, on this phone only, the servers a game looks up, then tests them with every DNS.
+- **Approximate ping to game regions:** Bahrain, UAE, Germany, India and Singapore.
+- **Faster, more transparent DoH:** connections stay open, servers without DoH are pointed out, and nothing is sent unencrypted unless you allow it.
+- **The secondary DNS** takes over when the primary fails, and large answers are fetched over TCP.
+- **Setting changes** apply to the running connection.
+- **Lower battery use** while idle, and the back button works as expected.
+- **The DNS leak test** was rewritten and reports real results.
+- **DNS list** updated; retired and duplicate servers were removed.
+
+---
+
+### Version 1.2.2
 **Smart Quick Settings Tile, v2rayNG-Style Live Chronometer Notification with Instant Disconnect, System Default Language Auto-Detection, and Horizontally Scrollable Domain Chips.**
 
 **What's New in v1.2.2:**

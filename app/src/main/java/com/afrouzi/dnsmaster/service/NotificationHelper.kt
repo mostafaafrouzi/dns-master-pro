@@ -58,7 +58,7 @@ object NotificationHelper {
         val ips = if (dnsItem != null) {
             if (dnsItem.secondaryIp.isNotBlank()) "${dnsItem.primaryIp} | ${dnsItem.secondaryIp}" else dnsItem.primaryIp
         } else {
-            "10.0.0.2"
+            null
         }
 
         val title = if (isConnected) {
@@ -67,7 +67,7 @@ object NotificationHelper {
             if (isPersian) "در حال اتصال به: $dnsName" else "Connecting to: $dnsName"
         }
 
-        val content = if (isPersian) "آدرس سرور: $ips" else "Server IP: $ips"
+        val content = ips?.let { if (isPersian) "آدرس سرور: $it" else "Server IP: $it" }
         val subText = if (isConnected) {
             if (isPersian) "وضعیت: متصل" else "Status: Connected"
         } else {

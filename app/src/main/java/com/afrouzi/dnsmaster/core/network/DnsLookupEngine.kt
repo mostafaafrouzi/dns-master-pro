@@ -32,7 +32,8 @@ object DnsLookupEngine {
     suspend fun resolve(
         domain: String,
         serverIp: String,
-        timeoutMs: Int = DEFAULT_TIMEOUT_MS
+        timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+        port: Int = DNS_PORT
     ): DnsLookupResult = withContext(Dispatchers.IO) {
         val cleanDomain = domain.trim().trimEnd('.')
         if (cleanDomain.isBlank()) {
@@ -58,7 +59,7 @@ object DnsLookupEngine {
                 soTimeout = timeoutMs
             }
 
-            val sendPacket = DatagramPacket(queryBytes, queryBytes.size, serverAddress, DNS_PORT)
+            val sendPacket = DatagramPacket(queryBytes, queryBytes.size, serverAddress, port)
             val startTime = System.nanoTime()
             socket.send(sendPacket)
 
@@ -88,7 +89,7 @@ object DnsLookupEngine {
         }
     }
 
-    private fun buildDnsQuery(domain: String, queryId: Int): ByteArray {
+    internal fun buildDnsQuery(domain: String, queryId: Int): ByteArray {
         val baos = ByteArrayOutputStream()
         val dos = DataOutputStream(baos)
 
@@ -116,7 +117,7 @@ object DnsLookupEngine {
         return baos.toByteArray()
     }
 
-    private fun parseDnsResponse(
+    internal fun parseDnsResponse(
         domain: String,
         serverIp: String,
         expectedId: Int,
@@ -243,7 +244,7 @@ object DnsLookupEngine {
         // Check if any resolved IP belongs to known Iranian reverse-proxy subnets used by Shecan/403/Begzar
         for (ip in ips) {
             if (ip.startsWith("178.22.122.") || ip.startsWith("185.51.200.") ||
-                ip.startsWith("10.202.") || ip.startsWith("216.239.38.")
+                ip.startsWith("10.202.")
             ) {
                 return true
             }
