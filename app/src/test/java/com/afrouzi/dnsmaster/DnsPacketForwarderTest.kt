@@ -188,6 +188,32 @@ class DnsPacketForwarderTest {
     }
 
     @Test
+    fun reportsWhenEncryptedDnsKeepsFailingAndWhenItRecovers() {
+        val reports = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        var working = false
+        val device = FakeTun()
+        val forwarder = DnsPacketForwarder(
+            tun = device, upstreams = emptyList(), protectSocket = { true },
+            encryptedResolver = { if (working) responseTo(it) else null },
+            onEncryptedFailing = { reports.add(it) }
+        )
+        Thread(forwarder).start()
+        fun ask(id: Int) {
+            device.incoming.add(clientPacket(1111, id, "a$id.com"))
+            assertNotNull(device.outgoing.poll(2, TimeUnit.SECONDS))
+        }
+        ask(1)
+        ask(2)
+        assertNull("Two failures may be a hiccup", reports.poll())
+        ask(3)
+        assertEquals(true, reports.poll())
+        working = true
+        ask(4)
+        assertEquals(false, reports.poll())
+        forwarder.stop()
+    }
+
+    @Test
     fun tcpConnectionsAreRefusedAtOnce() {
         start(server())
         tun.incoming.add(ByteBuffer.allocate(40)

@@ -15,6 +15,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Forwards DNS queries read from [tun] to [upstreams], in order of preference.
@@ -30,6 +31,8 @@ class DnsPacketForwarder(
     private val encryptedResolver: ((ByteArray) -> ByteArray?)? = null,
     /** Whether a query may be sent in plain text after [encryptedResolver] failed. */
     private val allowPlainFallback: Boolean = false,
+    /** Called with true after [ENCRYPTED_FAILURES] failures in a row, and with false after a success. */
+    private val onEncryptedFailing: ((Boolean) -> Unit)? = null,
     private val isLocalCacheEnabled: Boolean = true,
     private val failoverMs: Long = 1200,
     private val onCacheHit: (() -> Unit)? = null,
@@ -46,9 +49,11 @@ class DnsPacketForwarder(
         private const val MAX_PENDING = 2048
         private const val MAX_UDP_PAYLOAD = 65535 - 28
         private const val PREFERENCE_MS = 30_000L
+        private const val ENCRYPTED_FAILURES = 3
     }
 
     private val isRunning = AtomicBoolean(true)
+    private val encryptedFailures = AtomicInteger()
     private val random = SecureRandom()
 
     /** In-flight queries by the random ID we use upstream (client IDs may collide). */
@@ -257,6 +262,13 @@ class DnsPacketForwarder(
         if (encryptedResolver != null) {
             blockingExecutor.execute {
                 val response = encryptedResolver.invoke(dnsPayload)
+                if (!isRunning.get()) return@execute
+                if (response != null) {
+                    encryptedFailures.set(0)
+                    onEncryptedFailing?.invoke(false)
+                } else if (encryptedFailures.incrementAndGet() >= ENCRYPTED_FAILURES) {
+                    onEncryptedFailing?.invoke(true)
+                }
                 if (response != null) {
                     writeShort(response, 0, dnsTransactionId)
                     if (isLocalCacheEnabled && questionKey != null) {

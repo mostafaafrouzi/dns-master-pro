@@ -178,17 +178,6 @@ object DefaultDnsServers {
             descriptionFa = "سامانه بگذر برای عبور از سدهای تحریمی ابزارها و پلتفرم‌های کاربردی.",
             isFavorite = false
         ),
-        DnsItem(
-            id = "shelter",
-            name = "شلتر (Shelter DNS)",
-            primaryIp = "94.103.125.157",
-            secondaryIp = "94.103.125.158",
-            category = DnsCategory.ANTI_SANCTION.name,
-            extraCategories = setOf(DnsCategory.GAMING.name),
-            descriptionEn = "Iranian anti-sanction DNS for games and online services.",
-            descriptionFa = "دی‌ان‌اس تحریم‌شکن شلتر برای باز کردن خدمات تحریم‌شده خارجی.",
-            isFavorite = false
-        ),
 
         // Gaming (پینگ پایین مخصوص بازی و گیمینگ آنلاین)
         DnsItem(

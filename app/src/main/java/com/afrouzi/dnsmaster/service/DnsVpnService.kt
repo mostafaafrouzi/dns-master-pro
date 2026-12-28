@@ -259,6 +259,7 @@ class DnsVpnService : VpnService() {
                     ({ query: ByteArray -> DohResolver.resolve(url, bootstrap, query) })
                 },
                 allowPlainFallback = dohPlainFallback,
+                onEncryptedFailing = { DnsRepository.isDohFailing.value = it },
                 isLocalCacheEnabled = localCacheEnabled,
                 onCacheHit = {
                     DnsRepository.cacheHitsCount.update { it + 1 }
@@ -344,6 +345,7 @@ class DnsVpnService : VpnService() {
 
             // The forwarder thread closes the VPN interface on its way out
             packetForwarder?.stop()
+            DnsRepository.isDohFailing.value = false
             packetForwarder = null
             forwarderThread?.join(500)
             forwarderThread = null

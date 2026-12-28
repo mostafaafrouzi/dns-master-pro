@@ -66,6 +66,8 @@ class DnsRepository(private val context: Context) {
         val isDohActive = MutableStateFlow(false)
         /** DoH is switched on, but the connected server does not offer it. */
         val isDohUnavailable = MutableStateFlow(false)
+        /** The connected server offers DoH, but it cannot be reached, for example because the network blocks it. */
+        val isDohFailing = MutableStateFlow(false)
         /** Non-null while the DNS queries of a single app are being recorded. */
         val hostRecording = MutableStateFlow<HostRecording?>(null)
     }
