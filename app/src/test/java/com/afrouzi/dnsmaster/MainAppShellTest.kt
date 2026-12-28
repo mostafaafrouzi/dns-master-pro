@@ -43,10 +43,14 @@ class MainAppShellTest {
         rule.onNodeWithText("Settings").performClick()
         val doh = rule.onNodeWithText("DNS over HTTPS (DoH)")
         if (StoreFeatures.DOH) doh.assertExists() else doh.assertDoesNotExist()
-        rule.onNodeWithText("Other apps on CafeBazaar").assertExists()
-        for (other in listOf("Other apps on Myket", "GitHub Profile")) {
-            if (StoreFeatures.DOH) rule.onNodeWithText(other).assertExists()
-            else rule.onNodeWithText(other).assertDoesNotExist()
+        val expected = when (BuildConfig.FLAVOR) {
+            "standard" -> setOf("Other apps on CafeBazaar", "Other apps on Myket", "GitHub Profile")
+            "myket" -> setOf("Other apps on Myket")
+            else -> setOf("Other apps on CafeBazaar")
+        }
+        for (link in listOf("Other apps on CafeBazaar", "Other apps on Myket", "GitHub Profile")) {
+            if (link in expected) rule.onNodeWithText(link).assertExists()
+            else rule.onNodeWithText(link).assertDoesNotExist()
         }
     }
 

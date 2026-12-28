@@ -27,15 +27,32 @@ android {
 
     flavorDimensions += "store"
     productFlavors {
-        // GitHub and Myket
+        // GitHub
         create("standard") {
             dimension = "store"
             isDefault = true
+        }
+        // Myket: the same app, without what the rules of Myket do not allow
+        create("myket") {
+            dimension = "store"
         }
         // Cafe Bazaar, where it is published as a separate app
         create("bazaar") {
             dimension = "store"
             applicationIdSuffix = ".cafebazaar"
+        }
+    }
+
+    // Code and images that two of the three builds share
+    for ((directory, stores) in mapOf(
+        "standardAndMyket" to listOf("standard", "myket"),
+        "standardAndBazaar" to listOf("standard", "bazaar")
+    )) {
+        for (store in stores) {
+            sourceSets.getByName(store) {
+                kotlin.srcDir("src/$directory/java")
+                res.srcDir("src/$directory/res")
+            }
         }
     }
 
@@ -114,6 +131,7 @@ dependencies {
 
   // DNS over HTTPS
   "standardImplementation"(libs.okhttp)
+  "myketImplementation"(libs.okhttp)
 
   // DataStore & Serialization
   implementation(libs.androidx.datastore.preferences)

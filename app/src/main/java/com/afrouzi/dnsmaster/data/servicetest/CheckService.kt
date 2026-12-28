@@ -35,6 +35,9 @@ object ServiceCatalog {
     /**
      * Only login, API and download hosts that the service cannot work without. Games whose servers
      * are not publicly documented are left out on purpose: they are tested by recording them.
+     *
+     * An address must answer without 403 or 5xx from a country that is not sanctioned. Many root and
+     * login pages refuse every automated request, which would look like a sanction here.
      */
     val games = listOf(
         CheckService("steam", "استیم", "Steam", https(
@@ -45,8 +48,7 @@ object ServiceCatalog {
         CheckService("riot", "رایت (ولورانت، لول)", "Riot (Valorant, LoL)", https(
             "auth.riotgames.com", "clientconfig.rpg.riotgames.com")),
         CheckService("cod_console", "کالاف دیوتی (کنسول و PC)", "Call of Duty (console, PC)", https(
-            "user-consent.prod.demonware.net", "objectstore-publishers-cod.prod.demonware.net",
-            "rex-gvs.prod.demonware.net", "profile.callofduty.com")),
+            "user-consent.prod.demonware.net")),
         CheckService("supercell", "سوپرسل (کلش، براول)", "Supercell (Clash, Brawl)",
             listOf(
                 CheckEndpoint("game.clashofclans.com", port = 9339, tls = false),
@@ -55,12 +57,12 @@ object ServiceCatalog {
             ) + https("id.supercell.com")),
         CheckService("ea", "الکترونیک آرتز (EA)", "EA", https("accounts.ea.com/connect/auth", "gateway.ea.com")),
         CheckService("playstation", "شبکه پلی‌استیشن", "PlayStation Network", https(
-            "ca.account.sony.com", "store.playstation.com")),
+            "ca.account.sony.com/api/v1/oauth/token", "store.playstation.com")),
         CheckService("roblox", "روبلاکس", "Roblox", https(
             "www.roblox.com", "clientsettings.roblox.com/v2/client-version/WindowsPlayer")),
         CheckService("battlenet", "بتل‌نت (بلیزارد)", "Battle.net", https("oauth.battle.net", "us.battle.net")),
         CheckService("minecraft", "ماینکرفت", "Minecraft", https(
-            "api.minecraftservices.com/minecraft/profile", "sessionserver.mojang.com"))
+            "api.minecraftservices.com/minecraft/profile", "sessionserver.mojang.com/session/minecraft/profile/069a79f444e94726a5befca90e38aaf5"))
     )
 
     val services = listOf(
@@ -74,9 +76,9 @@ object ServiceCatalog {
         CheckService("openai_api", "OpenAI API", "OpenAI API", https("api.openai.com/v1/models")),
         CheckService("spotify", "اسپاتیفای", "Spotify", https("api.spotify.com/v1/me", "accounts.spotify.com")),
         CheckService("nvidia", "انویدیا", "NVIDIA", https("www.nvidia.com", "developer.nvidia.com")),
-        CheckService("adobe", "ادوبی", "Adobe", https("www.adobe.com")),
+        CheckService("adobe", "ادوبی", "Adobe", https("ims-na1.adobelogin.com")),
         CheckService("jetbrains", "جت‌برینز", "JetBrains", https("plugins.jetbrains.com", "download.jetbrains.com")),
-        CheckService("gitlab", "گیت‌لب", "GitLab", https("gitlab.com/users/sign_in")),
+        CheckService("gitlab", "گیت‌لب", "GitLab", https("gitlab.com/api/v4/version")),
         CheckService("golang", "گو", "Go", https("go.dev", "proxy.golang.org")),
         CheckService("nuget", "نیوگت", "NuGet", https("api.nuget.org/v3/index.json"))
     )

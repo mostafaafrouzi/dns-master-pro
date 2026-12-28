@@ -274,7 +274,7 @@ fun CustomDnsScreen(
                     expanded = categoryExpanded,
                     onDismissRequest = { categoryExpanded = false }
                 ) {
-                    DnsCategory.values().filter { it != DnsCategory.ALL }.forEach { cat ->
+                    com.afrouzi.dnsmaster.data.DefaultDnsServers.categories.filter { it != DnsCategory.ALL }.forEach { cat ->
                         DropdownMenuItem(
                             text = { Text(if (isPersian) cat.titleFa else cat.titleEn) },
                             onClick = {

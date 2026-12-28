@@ -5,9 +5,12 @@ import com.afrouzi.dnsmaster.model.DnsCategory
 import com.afrouzi.dnsmaster.model.DnsItem
 import com.afrouzi.dnsmaster.model.ExternalLink
 
-/** What the build for GitHub and Myket contains. The bazaar source set has its own version. */
+/** What the build for GitHub contains. The source sets of the stores have their own versions. */
 object StoreFeatures {
     const val DOH = true
+
+    val iranianServers: List<DnsItem> = IranianServers.list
+    val iranianTestDomain: Pair<String, String>? = IranianServers.testDomain
 
     val extraServers: List<DnsItem> = listOf(
         DnsItem(

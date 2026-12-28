@@ -167,7 +167,7 @@ fun DnsListScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(DnsCategory.values()) { category ->
+                items(DefaultDnsServers.categories) { category ->
                     val isSelected = selectedCategory == category
                     Surface(
                         shape = RoundedCornerShape(8.dp),

@@ -138,6 +138,8 @@ fun HomeScreen(
     // Advanced Features states
     val isDohActive by DnsRepository.isDohActive.collectAsState()
     val isDohUnavailable by DnsRepository.isDohUnavailable.collectAsState()
+    val isDohFailing by DnsRepository.isDohFailing.collectAsState()
+    val dohPlainFallback by repository.dohPlainFallbackFlow.collectAsState(initial = false)
     val cacheHitsCount by DnsRepository.cacheHitsCount.collectAsState()
     val autoDisconnectSeconds by DnsRepository.autoDisconnectRemainingSeconds.collectAsState()
     var showBatteryDialog by remember { mutableStateOf(false) }
@@ -365,14 +367,33 @@ fun HomeScreen(
                     )
                 }
 
+                if (connectionState == VpnConnectionState.CONNECTED && isDohFailing) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = when {
+                            dohPlainFallback && isPersian ->
+                                "DoH این سرور در این شبکه در دسترس نیست؛ درخواست‌ها بدون رمز ارسال می‌شوند"
+                            dohPlainFallback ->
+                                "This server's DoH cannot be reached on this network; queries are sent unencrypted"
+                            isPersian ->
+                                "DoH این سرور در این شبکه در دسترس نیست و سایت‌ها باز نمی‌شوند. در تنظیمات DoH را خاموش کنید یا ارسال بدون رمز را مجاز کنید."
+                            else ->
+                                "This server's DoH cannot be reached on this network, so sites do not load. Turn DoH off in Settings, or allow unencrypted queries."
+                        },
+                        color = AppleOrange,
+                        fontSize = 12.sp
+                    )
+                }
+
                 // Advanced Status Badges (DoH, Cache Hits, Timer)
-                if (connectionState == VpnConnectionState.CONNECTED && (isDohActive || cacheHitsCount > 0 || autoDisconnectSeconds != null)) {
+                val isEncrypted = isDohActive && !isDohFailing
+                if (connectionState == VpnConnectionState.CONNECTED && (isEncrypted || cacheHitsCount > 0 || autoDisconnectSeconds != null)) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isDohActive) {
+                        if (isEncrypted) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = AppleBlue.copy(alpha = 0.12f)
@@ -723,14 +744,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Quick Domain Chips (Horizontally Scrollable)
-                val quickDomains = listOf(
-                    "google.com" to "Google",
-                    "docker.com" to (if (isPersian) "تحریم‌شکن (Docker)" else "Anti-Sanction"),
-                    "shecan.ir" to "Shecan",
-                    "wikipedia.org" to "Wikipedia",
-                    "cloudflare.com" to "Cloudflare",
-                    "github.com" to "GitHub"
-                )
+                val quickDomains = DefaultDnsServers.testDomains(isPersian)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
