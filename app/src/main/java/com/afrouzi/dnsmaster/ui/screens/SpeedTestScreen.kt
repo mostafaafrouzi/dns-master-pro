@@ -316,13 +316,7 @@ fun SpeedTestScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             // Preset Chips
-                            val presetDomains = listOf(
-                                "google.com" to "Google",
-                                "docker.com" to (if (isPersian) "تحریم‌شکن (Docker)" else "Anti-Sanction"),
-                                "shecan.ir" to "Shecan",
-                                "wikipedia.org" to "Wikipedia",
-                                "cloudflare.com" to "Cloudflare"
-                            )
+                            val presetDomains = DefaultDnsServers.testDomains(isPersian)
 
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -650,7 +644,9 @@ fun SpeedTestScreen(
                         com.afrouzi.dnsmaster.model.DnsCategory.GAMING.name to if (isPersian) "گیمینگ" else "Gaming",
                         com.afrouzi.dnsmaster.model.DnsCategory.FAST.name to if (isPersian) "سریع" else "Fast",
                         com.afrouzi.dnsmaster.model.DnsCategory.PRIVACY.name to if (isPersian) "امنیت" else "Privacy"
-                    )
+                    ).filter { (key, _) ->
+                        key == null || DefaultDnsServers.categories.any { it.name == key }
+                    }
 
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

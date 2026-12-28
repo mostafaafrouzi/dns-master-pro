@@ -235,7 +235,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (isPersian) "فعال‌سازی خودکار سرویس DNS با بالا آمدن گوشی" else "Auto-start VPN when device boots",
+                            text = if (isPersian) "فعال‌سازی خودکار سرویس DNS با بالا آمدن گوشی" else "Auto-start DNS when device boots",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -457,9 +457,9 @@ fun SettingsScreen(
                         )
                         Text(
                             text = if (isPersian)
-                                "خاموش شدن هوشمند VPN پس از اتمام زمان مشخص‌شده"
+                                "قطع خودکار DNS پس از اتمام زمان مشخص‌شده"
                             else
-                                "Automatically stop VPN after the selected duration",
+                                "Automatically stop DNS after the selected duration",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

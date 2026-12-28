@@ -18,8 +18,32 @@ object DefaultDnsServers {
 
     val list: List<DnsItem> by lazy {
         (all + StoreFeatures.extraServers)
+            .filter { StoreFeatures.IRANIAN_SERVERS || !it.isIn(DnsCategory.ANTI_SANCTION) }
             .map { if (StoreFeatures.DOH) it else it.copy(dohUrl = null) }
     }
+
+    private fun DnsItem.isIn(wanted: DnsCategory) = category == wanted.name || wanted.name in extraCategories
+
+    /** Categories worth offering as a filter: those that can contain a server in this build. */
+    val categories: List<DnsCategory> by lazy {
+        DnsCategory.values().filter { category ->
+            category == DnsCategory.ALL || category == DnsCategory.CUSTOM || list.any { it.isIn(category) }
+        }
+    }
+
+    /** Domains offered as examples for a lookup, with their labels. */
+    fun testDomains(isPersian: Boolean): List<Pair<String, String>> = listOfNotNull(
+        "google.com" to "Google",
+        "docker.com" to when {
+            !StoreFeatures.IRANIAN_SERVERS -> "Docker"
+            isPersian -> "تحریم‌شکن (Docker)"
+            else -> "Anti-Sanction"
+        },
+        ("shecan.ir" to "Shecan").takeIf { StoreFeatures.IRANIAN_SERVERS },
+        "wikipedia.org" to "Wikipedia",
+        "cloudflare.com" to "Cloudflare",
+        "github.com" to "GitHub"
+    )
 
     private val all: List<DnsItem> = listOf(
         // Fast & General (سرورهای عمومی و پرسرعت جهانی)

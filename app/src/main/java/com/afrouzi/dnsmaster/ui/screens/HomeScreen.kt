@@ -744,14 +744,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Quick Domain Chips (Horizontally Scrollable)
-                val quickDomains = listOf(
-                    "google.com" to "Google",
-                    "docker.com" to (if (isPersian) "تحریم‌شکن (Docker)" else "Anti-Sanction"),
-                    "shecan.ir" to "Shecan",
-                    "wikipedia.org" to "Wikipedia",
-                    "cloudflare.com" to "Cloudflare",
-                    "github.com" to "GitHub"
-                )
+                val quickDomains = DefaultDnsServers.testDomains(isPersian)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()

@@ -26,9 +26,9 @@ jobs:
     # The Android SDK is part of the runner image; Gradle installs what is missing
     - name: Unit tests, lint and release build of both variants
       run: >
-        ./gradlew testStandardDebugUnitTest testBazaarDebugUnitTest
-        lintStandardDebug lintBazaarDebug
-        assembleStandardRelease assembleBazaarRelease --continue
+        ./gradlew testStandardDebugUnitTest testMyketDebugUnitTest testBazaarDebugUnitTest
+        lintStandardDebug lintMyketDebug lintBazaarDebug
+        assembleStandardRelease assembleMyketRelease assembleBazaarRelease --continue
     - uses: actions/upload-artifact@v4
       if: failure()
       with:

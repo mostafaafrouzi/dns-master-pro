@@ -25,7 +25,7 @@ jobs:
         cache: gradle
 
     - name: Test and lint
-      run: ./gradlew testStandardDebugUnitTest testBazaarDebugUnitTest lintStandardDebug lintBazaarDebug
+      run: ./gradlew testStandardDebugUnitTest testMyketDebugUnitTest testBazaarDebugUnitTest lintStandardDebug lintMyketDebug lintBazaarDebug
 
     - name: Configure release signing
       env:
@@ -56,14 +56,14 @@ jobs:
           echo "SIGNED_RELEASE=false" >> "$GITHUB_ENV"
         fi
 
-    - name: Build release APKs and AABs of both stores
+    - name: Build release APKs and AABs of all stores
       run: ./gradlew assembleRelease bundleRelease --stacktrace
 
     - name: Verify signatures
       run: |
         if [ "$SIGNED_RELEASE" = "true" ]; then
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n 1)
-          for FLAVOR in standard bazaar; do
+          for FLAVOR in standard myket bazaar; do
             APK="app/build/outputs/apk/$FLAVOR/release/app-$FLAVOR-release.apk"
             "$APKSIGNER" verify --verbose --print-certs "$APK" | tee certs.txt
             # The key of v1.0.0: with any other one, installed apps could not be updated
@@ -86,8 +86,8 @@ jobs:
         mkdir -p dist
         VERSION="${{ steps.get_version.outputs.VERSION }}"
         SUFFIX=$([ "$SIGNED_RELEASE" = "true" ] || echo "-unsigned")
-        # Named after the store: "dnsmaster" for GitHub and Myket, "dnsmaster-cafebazaar" for Cafe Bazaar
-        for PAIR in standard:dnsmaster bazaar:dnsmaster-cafebazaar; do
+        # Named after the store: "dnsmaster" for GitHub, "dnsmaster-myket" and "dnsmaster-cafebazaar" for the stores
+        for PAIR in standard:dnsmaster myket:dnsmaster-myket bazaar:dnsmaster-cafebazaar; do
           FLAVOR="${PAIR%%:*}"; NAME="${PAIR##*:}"
           cp "app/build/outputs/apk/$FLAVOR/release/app-$FLAVOR-release$SUFFIX.apk" "dist/$NAME-$VERSION.apk"
           cp "app/build/outputs/bundle/${FLAVOR}Release/app-$FLAVOR-release.aab" "dist/$NAME-$VERSION.aab"
@@ -104,7 +104,7 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v2
       with:
-        # The Cafe Bazaar files stay in the workflow artifacts: they are only for upload to the store
+        # The files of Myket and Cafe Bazaar stay in the workflow artifacts: they are only for upload to the stores
         files: |
           dist/dnsmaster-v*
         draft: false
