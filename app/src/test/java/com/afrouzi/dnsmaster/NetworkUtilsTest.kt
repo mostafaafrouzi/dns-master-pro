@@ -48,7 +48,7 @@ class NetworkUtilsTest {
     @Test
     fun testDefaultDnsServersIntegrity() {
         val servers = DefaultDnsServers.list
-        val minimum = if (StoreFeatures.IRANIAN_SERVERS) 20 else 15
+        val minimum = if (StoreFeatures.iranianServers.isEmpty()) 15 else 20
         assertTrue("Database should contain at least $minimum servers", servers.size >= minimum)
 
         for (server in servers) {

@@ -17,8 +17,8 @@ object DefaultDnsServers {
     fun currentId(id: String): String = mergedIds[id] ?: id
 
     val list: List<DnsItem> by lazy {
-        (all + StoreFeatures.extraServers)
-            .filter { StoreFeatures.IRANIAN_SERVERS || !it.isIn(DnsCategory.ANTI_SANCTION) }
+        val (general, others) = all.partition { it.category == DnsCategory.FAST.name }
+        (general + StoreFeatures.iranianServers + others + StoreFeatures.extraServers)
             .map { if (StoreFeatures.DOH) it else it.copy(dohUrl = null) }
     }
 
@@ -35,11 +35,11 @@ object DefaultDnsServers {
     fun testDomains(isPersian: Boolean): List<Pair<String, String>> = listOfNotNull(
         "google.com" to "Google",
         "docker.com" to when {
-            !StoreFeatures.IRANIAN_SERVERS -> "Docker"
+            StoreFeatures.iranianServers.isEmpty() -> "Docker"
             isPersian -> "تحریم‌شکن (Docker)"
             else -> "Anti-Sanction"
         },
-        ("shecan.ir" to "Shecan").takeIf { StoreFeatures.IRANIAN_SERVERS },
+        StoreFeatures.iranianTestDomain,
         "wikipedia.org" to "Wikipedia",
         "cloudflare.com" to "Cloudflare",
         "github.com" to "GitHub"
@@ -158,62 +158,6 @@ object DefaultDnsServers {
             descriptionEn = "Enterprise backbone tier-1 provider DNS.",
             descriptionFa = "دی‌ان‌اس مستقیم از ستون فقرات شبکه جهانی اینترنت (Tier-1).",
             isFavorite = false
-        ),
-
-        // Anti-Sanction & Developer (تحریم‌شکن‌های اختصاصی ایرانی)
-        DnsItem(
-            id = "shecan",
-            name = "شکن (Shecan)",
-            primaryIp = "178.22.122.100",
-            secondaryIp = "185.51.200.2",
-            category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Bypasses international technological sanctions on developer services.",
-            descriptionFa = "محبوب‌ترین سامانه تحریم‌شکن ایرانی برای دسترسی به سایت‌های تحریم‌شده.",
-            isFavorite = true
-        ),
-        DnsItem(
-            id = "403online",
-            name = "۴۰۳ آنلاین (403.online)",
-            primaryIp = "10.202.10.202",
-            secondaryIp = "10.202.10.102",
-            category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Specialized anti-sanction service for developers, designers, and webmasters.",
-            descriptionFa = "سرویس رفع تحریم‌های اعمال‌شده علیه برنامه‌نویسان، طراحان و مدیران سایت.",
-            isFavorite = true
-        ),
-        DnsItem(
-            id = "electro",
-            name = "الکترو (Electro)",
-            primaryIp = "78.157.42.101",
-            secondaryIp = "78.157.42.100",
-            category = DnsCategory.ANTI_SANCTION.name,
-            extraCategories = setOf(DnsCategory.GAMING.name),
-            descriptionEn = "Iranian anti-sanction DNS for games, downloads and online services.",
-            descriptionFa = "دی‌ان‌اس پرسرعت الکترو برای رفع تحریم‌ها، دانلود و دسترسی به سرویس‌ها.",
-            isFavorite = true
-        ),
-        DnsItem(
-            id = "begzar",
-            name = "بگذر (Begzar)",
-            primaryIp = "185.55.226.26",
-            secondaryIp = "185.55.225.25",
-            category = DnsCategory.ANTI_SANCTION.name,
-            descriptionEn = "Popular anti-sanction DNS for accessing developer platforms and tools.",
-            descriptionFa = "سامانه بگذر برای عبور از سدهای تحریمی ابزارها و پلتفرم‌های کاربردی.",
-            isFavorite = false
-        ),
-
-        // Gaming (پینگ پایین مخصوص بازی و گیمینگ آنلاین)
-        DnsItem(
-            id = "radar_game",
-            name = "Radar Game (رادار گیم)",
-            primaryIp = "10.202.10.10",
-            secondaryIp = "10.202.10.11",
-            category = DnsCategory.GAMING.name,
-            extraCategories = setOf(DnsCategory.ANTI_SANCTION.name),
-            descriptionEn = "Iranian anti-sanction DNS focused on online games.",
-            descriptionFa = "دی‌ان‌اس ایرانی رفع تحریم با تمرکز بر بازی‌های آنلاین.",
-            isFavorite = true
         ),
 
         // Privacy & Ad-Blocking (ضد تبلیغات و ردیابی)

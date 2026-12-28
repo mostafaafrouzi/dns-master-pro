@@ -43,10 +43,16 @@ android {
         }
     }
 
-    for (store in listOf("standard", "myket")) {
-        sourceSets.getByName(store) {
-            kotlin.srcDir("src/standardAndMyket/java")
-            res.srcDir("src/standardAndMyket/res")
+    // Code and images that two of the three builds share
+    for ((directory, stores) in mapOf(
+        "standardAndMyket" to listOf("standard", "myket"),
+        "standardAndBazaar" to listOf("standard", "bazaar")
+    )) {
+        for (store in stores) {
+            sourceSets.getByName(store) {
+                kotlin.srcDir("src/$directory/java")
+                res.srcDir("src/$directory/res")
+            }
         }
     }
 

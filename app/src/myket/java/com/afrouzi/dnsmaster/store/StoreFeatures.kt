@@ -10,7 +10,9 @@ import com.afrouzi.dnsmaster.model.ExternalLink
  */
 object StoreFeatures {
     const val DOH = true
-    const val IRANIAN_SERVERS = false
+
+    val iranianServers: List<DnsItem> = emptyList()
+    val iranianTestDomain: Pair<String, String>? = null
 
     val extraServers: List<DnsItem> = emptyList()
 
