@@ -3,6 +3,7 @@ package com.afrouzi.dnsmaster
 import com.afrouzi.dnsmaster.core.utils.NetworkUtils
 import com.afrouzi.dnsmaster.data.DefaultDnsServers
 import com.afrouzi.dnsmaster.model.DnsCategory
+import com.afrouzi.dnsmaster.store.StoreFeatures
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -47,7 +48,8 @@ class NetworkUtilsTest {
     @Test
     fun testDefaultDnsServersIntegrity() {
         val servers = DefaultDnsServers.list
-        assertTrue("Database should contain at least 20 servers", servers.size >= 20)
+        val minimum = if (StoreFeatures.IRANIAN_SERVERS) 20 else 15
+        assertTrue("Database should contain at least $minimum servers", servers.size >= minimum)
 
         for (server in servers) {
             assertTrue("ID should not be blank: ${server.name}", server.id.isNotBlank())
